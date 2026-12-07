@@ -230,3 +230,25 @@ test("Invitation : compte sans mot de passe, ouvert par un fournisseur qui confi
     assert.match(l.to, /auth_error=forbidden/);
   } finally { idps.restore(); await t.stop(); }
 });
+
+test("Durcissement : rôle modifié dans Équipe conservé, claims stricts, e-mail non confirmé", async () => {
+  const t = await boot(); const idps = fakeIdps();
+  try {
+    const s = await t.session(); const A = { cookie: s.cookie, csrf: s.csrf };
+    await t.api("PUT", "/api/admin/sso", { oidc: { enabled: true, issuer: "https://idp.test", client_id: "cid", client_secret: "sec", admin_group: "rdv-admins", staff_group: "rdv-staff" }, allow_unverified_email: true }, A);
+    const c = { sub: "k1", email: "k@example.org", name: "K", email_verified: true };
+    let l = await login(t, idps, "/auth/login", c, { userinfo: { groups: ["rdv-admins"] } });
+    assert.equal(l.to, "/admin");
+    const id = t.app.db.prepare("SELECT id FROM users WHERE email='k@example.org'").get().id;
+    await t.api("PATCH", "/api/admin/users/" + id, { role: "staff" }, A);
+    await login(t, idps, "/auth/login", c, { userinfo: { groups: ["rdv-admins"] } });
+    assert.equal(t.app.db.prepare("SELECT role FROM users WHERE id=?").get(id).role, "staff", "la rétrogradation n'est pas annulée");
+    // claim exp absent / sub absent : refusé
+    l = await login(t, idps, "/auth/login", { ...c, sub: "k2", email: "k2@example.org", exp: null }, { userinfo: { groups: ["rdv-staff"] } });
+    assert.match(l.to, /auth_error=claims/);
+    // e-mail_verified absent : refusé tant que l'option n'est pas activée
+    await t.api("PUT", "/api/admin/sso", { allow_unverified_email: false }, A);
+    l = await login(t, idps, "/auth/login", { sub: "k3", email: "k3@example.org", name: "K3" }, { userinfo: { groups: ["rdv-staff"] } });
+    assert.match(l.to, /auth_error=email/);
+  } finally { idps.restore(); await t.stop(); }
+});

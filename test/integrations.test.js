@@ -78,7 +78,7 @@ test("SSO OIDC : code + PKCE, rôle par groupe, refus hors groupe, état falsifi
         const crypto = require("node:crypto");
         if (crypto.createHash("sha256").update(p.get("code_verifier")).digest("base64url") !== mock.challenge) { res.writeHead(400); return res.end("{}"); }
         const enc = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
-        j({ access_token: "at", id_token: `${enc({ alg: "none" })}.${enc({ iss: base, aud: "cid", sub: mock.sub, nonce: mock.nonce, exp: Math.floor(Date.now() / 1000) + 600, email: "sso@example.org", name: "Compte SSO" })}.x` });
+        j({ access_token: "at", id_token: `${enc({ alg: "none" })}.${enc({ iss: base, aud: "cid", sub: mock.sub, nonce: mock.nonce, exp: Math.floor(Date.now() / 1000) + 600, email: "sso@example.org", email_verified: true, name: "Compte SSO" })}.x` });
       }); return;
     }
     if (u.pathname === "/userinfo") return j({ sub: mock.sub, email: "sso@example.org", name: "Compte SSO", groups: mock.groups });

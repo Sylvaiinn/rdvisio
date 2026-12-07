@@ -389,7 +389,7 @@ function register(app, router) {
     if (b.role !== undefined) {
       if (!["owner", "admin", "staff"].includes(b.role)) throw new U.HttpError(400, "Rôle invalide.");
       if ((b.role === "owner") && !isOwner(c)) throw new U.HttpError(403, "Seul un propriétaire peut nommer un propriétaire.");
-      f.role = b.role;
+      f.role = b.role; f.manual_role = 1; // le rôle est désormais géré dans Équipe, plus par les groupes du fournisseur
     }
     if (b.active !== undefined) f.active = b.active ? 1 : 0;
     const owners = num(db.prepare("SELECT COUNT(*) c FROM users WHERE role='owner' AND active=1").get().c);
@@ -399,7 +399,7 @@ function register(app, router) {
     const keys = Object.keys(f);
     if (keys.length) db.prepare(`UPDATE users SET ${keys.map((k) => k + "=?").join(",")} WHERE id=?`).run(...keys.map((k) => f[k]), u.id);
     if (f.active === 0 || f.pw_hash || f.role) db.prepare("DELETE FROM sessions WHERE user_id=?").run(u.id);
-    audit.log(ctx, "user.updated", { type: "user", id: u.id }, { fields: keys.filter((k) => k !== "pw_hash").concat(f.pw_hash ? ["password"] : []) });
+    audit.log(ctx, "user.updated", { type: "user", id: u.id }, { fields: keys.filter((k) => k !== "pw_hash" && k !== "manual_role").concat(f.pw_hash ? ["password"] : []) });
     c.json(200, auth.pubUser(auth.userById.get(u.id)));
   });
   router.delete("/api/admin/users/:id", (c) => {

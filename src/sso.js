@@ -126,6 +126,7 @@ function make(app) {
   const provider = (id) => { const p = ID_RE.test(id) && resolve().providers[id]; if (!p) throw new U.HttpError(404, "Ce mode de connexion n'est pas activé."); return p; };
 
   async function start(c, id) {
+    if (!app.limiter.hit("sso:" + c.ip, 40, 600000)) throw new U.HttpError(429, "Trop de tentatives.");
     const p = provider(id), d = await discovery(p.issuer);
     const verifier = U.rand(48), state = U.rand(16), nonce = U.rand(16);
     const u = new URL(d.authorization_endpoint);
@@ -148,6 +149,7 @@ function make(app) {
   }
 
   async function callback(c, id) {
+    if (!app.limiter.hit("sso:" + c.ip, 40, 600000)) throw new U.HttpError(429, "Trop de tentatives.");
     const p = provider(id), r = resolve();
     const st = unsign("oidc", c.cookies.rdv_oidc);
     const clear = cookie("rdv_oidc", "", "/auth", 0);
@@ -162,7 +164,7 @@ function make(app) {
       // L'id_token vient directement du point de terminaison par TLS (OIDC Core §3.1.3.7) : iss/aud/nonce/exp contrôlés, signature non revérifiée.
       const claims = JSON.parse(Buffer.from(String(tok.id_token).split(".")[1], "base64url").toString());
       const aud = [].concat(claims.aud);
-      if (String(claims.iss).replace(/\/+$/, "") !== p.issuer || !aud.includes(p.clientId) || claims.nonce !== st.nonce || claims.exp * 1000 < Date.now()) return fail("claims");
+      if (String(claims.iss).replace(/\/+$/, "") !== p.issuer || !aud.includes(p.clientId) || claims.nonce !== st.nonce || !Number.isFinite(claims.exp) || claims.exp * 1000 < Date.now() || typeof claims.sub !== "string" || !claims.sub || (aud.length > 1 && claims.azp !== p.clientId)) return fail("claims");
       let info = claims;
       if (d.userinfo_endpoint && tok.access_token) {
         const ur = await fetch(d.userinfo_endpoint, { headers: { authorization: "Bearer " + tok.access_token }, signal: AbortSignal.timeout(8000) });
@@ -180,7 +182,7 @@ function make(app) {
       const managed = !!(u && (id === "google" || u.manual_role)) || invited || (id === "google" && !!local);
       if (role === "none" && !managed) return fail("forbidden");
       // une invitation ne s'accepte que sur une adresse confirmée par le fournisseur, même si l'option générale tolère les autres
-      if (id === "google" || invited ? info.email_verified !== true : (info.email_verified === false && !r.allow_unverified_email)) return fail("email");
+      if (id === "google" || invited ? info.email_verified !== true : (info.email_verified !== true && !r.allow_unverified_email)) return fail("email");
       if (id === "oidc" && r.require_provider_mfa && !(Array.isArray(claims.amr) && claims.amr.some((x) => MFA_AMR.includes(x)))) return fail("mfa");
       if (!u) {
         if (!U.validEmail(email)) return fail("email");
@@ -205,7 +207,7 @@ function make(app) {
       } else {
         if (!u.active) return fail("disabled");
         // OpenID Connect : l'IdP reste la source de vérité des rôles, sauf pour les comptes dont le rôle est géré dans Équipe.
-        if (id === "oidc" && !u.manual_role && u.role !== "owner" && u.role !== role) db.prepare("UPDATE users SET role=? WHERE id=?").run(role, u.id);
+        if (id === "oidc" && !u.manual_role && u.role !== "owner" && u.role !== role) { db.prepare("UPDATE users SET role=? WHERE id=?").run(role, u.id); db.prepare("DELETE FROM sessions WHERE user_id=?").run(u.id); }
         u = userById.get(u.id);
       }
       auth.createSession(c, u);
@@ -217,6 +219,7 @@ function make(app) {
 
   /** Étape 2 du rattachement : mot de passe local (+ 2FA) pour relier l'identité du fournisseur au compte existant. */
   function link(c) {
+    if (!cfg.localAuth) throw new U.HttpError(403, "La connexion locale est désactivée : rattachement impossible.");
     const st = unsign("link", c.cookies.rdv_link);
     if (!st) throw new U.HttpError(400, "La demande de rattachement a expiré. Reconnectez-vous avec le fournisseur.");
     const b = c.body || {};

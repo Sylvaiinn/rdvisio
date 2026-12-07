@@ -8,6 +8,33 @@ const isAdmin = () => ME && ["owner", "admin"].includes(ME.role);
 const run = async (fn) => { try { return await fn(); } catch (e) { if (e.status === 401) return boot(); toast(e.message, true); } };
 const field = (label, input, hint) => h("div", {}, h("label", {}, label), input, hint ? h("div", { class: "muted small" }, hint) : null);
 const inp = (name, v = "", o = {}) => h("input", { name, value: v ?? "", ...o });
+
+/* Champ « nouveau mot de passe » : indicateur de robustesse, générateur, copier, afficher/masquer. Le mot de passe ne vit que dans le champ. */
+function pwField(label, input, hint) {
+  const bars = [0, 1, 2, 3].map(() => h("span", { class: "pw-seg" }));
+  const txt = h("span", { class: "pw-label", "aria-live": "polite" });
+  const meter = h("div", { class: "pw-meter" }, h("div", { class: "pw-bars", "aria-hidden": "true" }, bars), txt);
+  const toggle = h("button", { type: "button", "aria-pressed": "false" }, "Afficher");
+  const copy = h("button", { type: "button" }, icon("copy"), "Copier");
+  const gen = h("button", { type: "button" }, icon("sparkles"), "Générer");
+  const show = (v) => { input.type = v ? "text" : "password"; toggle.textContent = v ? "Masquer" : "Afficher"; toggle.setAttribute("aria-pressed", v ? "true" : "false"); };
+  const update = () => {
+    const r = pwStrength(input.value);
+    const filled = input.value ? Math.max(1, r.score) : 0;
+    bars.forEach((b, i) => { b.style.background = i < filled ? r.color : ""; });
+    txt.textContent = input.value ? "Robustesse : " + r.label : "";
+    txt.style.color = input.value ? r.color : "";
+    copy.disabled = !input.value;
+  };
+  input.addEventListener("input", update);
+  toggle.addEventListener("click", () => show(input.type === "password"));
+  gen.addEventListener("click", () => { input.value = generatePassword(20); show(true); update(); input.dispatchEvent(new Event("change", { bubbles: true })); });
+  copy.addEventListener("click", async () => { try { await navigator.clipboard.writeText(input.value); toast("Mot de passe copié."); } catch { input.select(); toast("Copie impossible : sélectionné, faites Ctrl+C.", true); } });
+  if (input.form) input.form.addEventListener("reset", () => setTimeout(() => { show(false); update(); }));
+  else queueMicrotask(() => { if (input.form) input.form.addEventListener("reset", () => setTimeout(() => { show(false); update(); })); });
+  update();
+  return field(label, h("div", {}, h("div", { class: "pw-row" }, input, gen, toggle, copy), meter), hint);
+}
 const sel = (name, opts, v) => h("select", { name }, opts.map(([val, lab]) => h("option", { value: val, selected: String(val) === String(v) }, lab)));
 const chk = (name, v, label) => h("label", { style: "font-weight:400;display:flex;align-items:center" }, h("input", { type: "checkbox", name, checked: !!v }), label);
 function modal(title, body, actions = []) {
@@ -76,11 +103,11 @@ function loginScreen(cfg) {
     } catch (er) { if (er.data && er.data.totp_required) { f.querySelector(".totp").classList.remove("hidden"); f.querySelector("[name=totp]").focus(); toast("Saisissez votre code à deux facteurs."); } else throw er; }
   }); } } },
     h("div", { class: "login-head" }, h("img", { src: "/static/logo.svg", alt: "", class: "logo" }), h("h1", {}, setup ? "Bienvenue sur Rdvisio" : cfg.name), h("p", { class: "muted" }, setup ? "Créez le compte propriétaire. Il pourra ensuite ajouter son équipe." : "Connectez-vous pour gérer vos rendez-vous.")),
-    err ? notice(AUTH_ERRORS[err] || "Échec de la connexion.", "err") : null,
+    err ? notice((Object.hasOwn(AUTH_ERRORS, err) && AUTH_ERRORS[err]) || "Échec de la connexion.", "err") : null,
     !setup && cfg.auth.providers.length ? [providerRow(cfg.auth.providers), h("div", { class: "or" }, h("span", {}, "ou avec un mot de passe"))] : null,
     setup ? [field("Nom de l'établissement", inp("brand_name", "", { maxLength: 80, placeholder: "Cabinet Dupont" })), field("Votre nom", inp("name", "", { required: true }))] : null,
     field("E-mail", inp("email", "", { type: "email", required: true, autocomplete: "username" })),
-    field("Mot de passe", inp("password", "", { type: "password", required: true, autocomplete: setup ? "new-password" : "current-password", minLength: setup ? 12 : 1 }), setup ? "12 caractères minimum, lettres et chiffres." : null),
+    (setup ? pwField : field)("Mot de passe", inp("password", "", { type: "password", required: true, autocomplete: setup ? "new-password" : "current-password", minLength: setup ? 12 : 1 }), setup ? "12 caractères minimum, lettres et chiffres." : null),
     !setup ? h("div", { class: "totp hidden" }, field("Code à deux facteurs", inp("totp", "", { inputMode: "numeric", autocomplete: "one-time-code", maxLength: 8 }))) : null,
     h("div", { class: "mt" }, h("button", { class: "primary big", type: "submit" }, setup ? "Créer le compte" : "Se connecter")));
   mount(root, h("main", { class: "card login" }, f));
@@ -413,7 +440,7 @@ async function teamPage(el) {
 function userEditor(u = null) {
   const n = !u; u = u || { name: "", email: "", role: "staff", active: true };
   const roles = ME.role === "owner" ? [["staff", "Équipe"], ["admin", "Administrateur"], ["owner", "Propriétaire"]] : [["staff", "Équipe"], ["admin", "Administrateur"]];
-  const f = h("form", { on: { submit: (e) => e.preventDefault() } }, field("Nom", inp("name", u.name, { required: true })), field("E-mail", inp("email", u.email, { type: "email", required: true, disabled: !n })), field("Rôle", sel("role", roles, u.role)), n || !u.sso ? field(n ? "Mot de passe initial (facultatif)" : "Nouveau mot de passe (laisser vide pour conserver)", inp("password", "", { type: "password", autocomplete: "new-password" }), n ? "Laissez vide pour inviter : la personne se connecte avec SSO ou Google, avec cette adresse, et le rôle choisi ici s'applique. Sinon 12 caractères minimum." : "12 caractères minimum, lettres et chiffres.") : null, n ? null : chk("active", u.active, "Compte actif"));
+  const f = h("form", { on: { submit: (e) => e.preventDefault() } }, field("Nom", inp("name", u.name, { required: true })), field("E-mail", inp("email", u.email, { type: "email", required: true, disabled: !n })), field("Rôle", sel("role", roles, u.role)), n || !u.sso ? pwField(n ? "Mot de passe initial (facultatif)" : "Nouveau mot de passe (laisser vide pour conserver)", inp("password", "", { type: "password", autocomplete: "new-password" }), n ? "Laissez vide pour inviter : la personne se connecte avec SSO ou Google, avec cette adresse, et le rôle choisi ici s'applique. Sinon 12 caractères minimum." : "12 caractères minimum, lettres et chiffres.") : null, n ? null : chk("active", u.active, "Compte actif"));
   const acts = [{ label: "Enregistrer", class: "primary", run: async () => { const d = fd(f); try { const body = { name: d.name, role: d.role }; if (d.password) body.password = d.password; if (n) { body.email = d.email; await api("POST", "/api/admin/users", body); } else { body.active = !!d.active; await api("PATCH", "/api/admin/users/" + u.id, body); } toast("Enregistré."); shell(); } catch (e) { toast(e.message, true); return false; } } }];
   if (!n && u.totp_enabled) acts.push({ label: "Réinitialiser la 2FA", run: async () => { try { await api("PATCH", "/api/admin/users/" + u.id, { reset_totp: true }); toast("2FA désactivée."); shell(); } catch (e) { toast(e.message, true); return false; } } });
   if (!n && u.id !== ME.id) acts.push({ label: "Supprimer", class: "danger", run: async () => { if (!confirm("Supprimer ce compte ?")) return false; try { await api("DELETE", "/api/admin/users/" + u.id); shell(); } catch (e) { toast(e.message, true); return false; } } });
@@ -425,7 +452,7 @@ function showCodes(codes, after) {
   d.addEventListener("close", after);
 }
 async function accountPage(el) {
-  const pw = h("form", { on: { submit: (e) => { e.preventDefault(); run(async () => { const d = fd(pw); await api("POST", "/api/admin/me/password", { current: d.current, password: d.password }); toast("Mot de passe changé."); pw.reset(); }); } } }, field("Mot de passe actuel", inp("current", "", { type: "password", autocomplete: "current-password", required: true })), field("Nouveau mot de passe", inp("password", "", { type: "password", autocomplete: "new-password", required: true, minLength: 12 })), h("button", { class: "primary" }, "Changer"));
+  const pw = h("form", { on: { submit: (e) => { e.preventDefault(); run(async () => { const d = fd(pw); await api("POST", "/api/admin/me/password", { current: d.current, password: d.password }); toast("Mot de passe changé."); pw.reset(); }); } } }, field("Mot de passe actuel", inp("current", "", { type: "password", autocomplete: "current-password", required: true })), pwField("Nouveau mot de passe", inp("password", "", { type: "password", autocomplete: "new-password", required: true, minLength: 12 }), "12 caractères minimum, lettres et chiffres."), h("button", { class: "primary" }, "Changer"));
   const t = h("div", {});
   const drawT = () => {
     if (ME.totp_enabled) mount(t, h("p", {}, h("span", { class: "badge ok" }, icon("check"), "Double authentification active")),
