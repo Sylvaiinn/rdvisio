@@ -20,6 +20,8 @@ const DEFAULTS = {
   ical_token: "",
   waitlist_enabled: true,
   show_powered_by: true,
+  holiday_country: "",       // code pays de la liste intégrée (vide = aucun férié)
+  holiday_reopened: [],       // identifiants de fériés laissés ouverts
 };
 const VALIDATE = {
   brand_name: (v) => typeof v === "string" && v.length <= 80,
@@ -41,6 +43,8 @@ const VALIDATE = {
   notify_email: (v) => typeof v === "string" && (v === "" || require("./util").validEmail(v)),
   waitlist_enabled: (v) => typeof v === "boolean",
   show_powered_by: (v) => typeof v === "boolean",
+  holiday_country: (v) => typeof v === "string" && (v === "" || require("./holidays").validCountry(v)),
+  holiday_reopened: (v) => Array.isArray(v) && v.length <= 200 && v.every((x) => typeof x === "string" && /^[a-z0-9-]{1,40}$/.test(x)),
 };
 function make(db) {
   const get = db.prepare("SELECT value FROM settings WHERE key=?");

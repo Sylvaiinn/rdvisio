@@ -2,6 +2,7 @@
 const U = require("./util");
 const smtp = require("./smtp");
 const { num } = require("./db");
+const P = require("./policies");
 
 function make(app) {
   const { db, settings, cfg } = app;
@@ -55,6 +56,11 @@ function make(app) {
     const n = settings.get("notify_email");
     if (n && byClient) queue(n, `Annulation : ${b.name}`, `${b.name} a annulé son ${v.appointment} du ${when(b.start)}.\n`, { kind: "notification" });
   }
+  /** Prévient un client qu'une fermeture touche son rendez-vous (il n'est PAS annulé). Même style que l'annulation. */
+  function bookingClosureNotice(b, label) {
+    const v = vocab();
+    queue(b.email, `${v.appointment[0].toUpperCase() + v.appointment.slice(1)} concerné par une fermeture — ${brand()}`, `Bonjour ${b.name},\n\nNous serons fermés${label ? " (" + label + ")" : ""} à la date de votre ${v.appointment} du ${when(b.start)} (${b.service.name}). Merci de nous contacter pour le déplacer ou l'annuler.\n\nRéférence : ${b.ref}\n\n${brand()}\n`, { kind: "closure" });
+  }
   function bookingMoved(b, token) {
     const v = vocab();
     queue(b.email, `${v.appointment[0].toUpperCase() + v.appointment.slice(1)} déplacé — ${brand()}`, `Bonjour ${b.name},\n\nVotre ${v.appointment} a été déplacé :\n\n${detail(b)}\n${token ? "\nModifier ou annuler : " + manageUrl(token) + "\n" : ""}\n${brand()}\n`, { ics: ics(b), kind: "moved" });
@@ -71,11 +77,17 @@ function make(app) {
   }
 
   function reminders() {
-    const hours = [...settings.get("reminders")].sort((x, y) => y - x);
     const now = Date.now();
-    for (const h of hours) {
-      const rows = db.prepare("SELECT * FROM bookings b WHERE status='confirmed' AND start_ts > ? AND start_ts <= ? AND NOT EXISTS(SELECT 1 FROM reminders_sent r WHERE r.booking_id=b.id AND r.hours=?)").all(now, now + h * 3600000, h);
-      for (const raw of rows) {
+    const services = new Map(db.prepare("SELECT * FROM services").all().map((x) => [x.id, x]));
+    const hoursOf = new Map();
+    for (const sv of services.values()) hoursOf.set(sv.id, [...P.reminderHours(sv, settings)].sort((x, y) => y - x));
+    const maxH = Math.max(0, ...[...hoursOf.values()].flat());
+    const rows = db.prepare("SELECT * FROM bookings WHERE status='confirmed' AND start_ts > ? AND start_ts <= ?").all(now, now + maxH * 3600000);
+    const sent = db.prepare("SELECT 1 FROM reminders_sent WHERE booking_id=? AND hours=?");
+    for (const raw of rows) {
+      const hours = hoursOf.get(raw.service_id) || [];
+      for (const h of hours) {
+        if (raw.start_ts > now + h * 3600000 || sent.get(raw.id, h)) continue;
         db.prepare("INSERT OR IGNORE INTO reminders_sent(booking_id,hours) VALUES(?,?)").run(raw.id, h);
         // réservation tardive : si un rappel plus proche est déjà dans sa fenêtre, on n'envoie que celui-là
         if (hours.some((x) => x < h && raw.start_ts <= now + x * 3600000)) continue;
@@ -102,6 +114,6 @@ function make(app) {
   }
   function purge() { db.prepare("DELETE FROM outbox WHERE created_at < ?").run(Date.now() - 30 * 864e5); }
 
-  return { smtpConfig, requeueSkipped: () => db.prepare("UPDATE outbox SET status='pending', last_error=NULL WHERE status='skipped' AND created_at > ?").run(Date.now() - 3 * 864e5).changes, bookingConfirmation, bookingCancelled, bookingMoved, notifyWaitlist, reminders, flush, ics, icsFeed, queue, purge, pending: () => num(db.prepare("SELECT COUNT(*) c FROM outbox WHERE status='pending'").get().c) };
+  return { smtpConfig, requeueSkipped: () => db.prepare("UPDATE outbox SET status='pending', last_error=NULL WHERE status='skipped' AND created_at > ?").run(Date.now() - 3 * 864e5).changes, bookingConfirmation, bookingCancelled, bookingMoved, bookingClosureNotice, notifyWaitlist, reminders, flush, ics, icsFeed, queue, purge, pending: () => num(db.prepare("SELECT COUNT(*) c FROM outbox WHERE status='pending'").get().c) };
 }
 module.exports = { make };

@@ -2,6 +2,7 @@
 const path = require("node:path");
 const U = require("./util");
 const { num } = require("./db");
+const P = require("./policies");
 
 function register(app, router) {
   const { cfg, db, settings, slots, bookings, limiter } = app;
@@ -13,6 +14,7 @@ function register(app, router) {
     slug: s.slug, name: s.name, description: s.description, duration_min: s.duration_min, price_cents: s.price_cents, currency: s.currency,
     location: s.location, location_detail: s.location_detail, visio: s.visio_mode !== "none", capacity: s.capacity, require_phone: !!s.require_phone,
     questions: JSON.parse(s.questions || "[]"), color: s.color, max_days_ahead: s.max_days_ahead,
+    cancel_limit_hours: P.cancelLimitHours(s, settings), notice_hours: Math.ceil(P.noticeMin(s) / 60),
   });
   const serviceBySlug = (slug) => {
     const s = db.prepare("SELECT * FROM services WHERE slug=? AND active=1").get(slug);
@@ -79,7 +81,8 @@ function register(app, router) {
   });
 
   function pubBooking(v) {
-    const lim = settings.get("cancel_limit_hours");
+    const sv = db.prepare("SELECT * FROM services WHERE id=?").get(v.service.id);
+    const lim = P.cancelLimitHours(sv, settings);
     return {
       ref: v.ref, status: v.status, start: v.start, end: v.end, name: v.name, email: v.email, phone: v.phone, visio_url: v.visio_url, service: v.service,
       can_modify: v.status === "confirmed" && v.start > Date.now() && (!lim || v.start - Date.now() >= lim * 3600000), cancel_limit_hours: lim,

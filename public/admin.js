@@ -262,7 +262,8 @@ async function servicesPage(el) {
       h("td", {}, h("strong", {}, s.name), h("div", { class: "muted small" }, "/book/" + s.slug)), h("td", {}, s.duration_min + " min"), h("td", {}, money(s.price_cents, s.currency)), h("td", {}, LOC[s.location] + (s.visio_mode !== "none" ? " · " + s.visio_mode : "")), h("td", {}, s.capacity),
       h("td", {}, h("span", { class: "badge " + (s.active ? "confirmed" : "cancelled") }, s.active ? "Actif" : "Archivé")), h("td", { class: "right" }, h("button", { class: "link", on: { click: () => serviceEditor(s) } }, "Modifier")))))) : h("p", { class: "muted" }, "Aucun service.")));
 }
-function serviceEditor(s = null) {
+async function serviceEditor(s = null) {
+  let G = null; try { G = (await api("GET", "/api/admin/settings")).settings; } catch {}
   const n = !s; s = s || { name: "", description: "", duration_min: 30, buffer_before: 0, buffer_after: 0, price_cents: 0, currency: "EUR", location: "onsite", location_detail: "", visio_mode: "none", visio_url: "", capacity: 1, min_notice_min: 120, max_days_ahead: 60, step_min: 0, active: true, require_phone: false, color: "#5b4cf5", questions: [], resource_ids: [] };
   const qBox = h("div", {}); let qs = JSON.parse(JSON.stringify(s.questions));
   const drawQ = () => mount(qBox, qs.map((q, i) => h("div", { class: "row", style: "margin-bottom:6px" }, h("input", { value: q.label, placeholder: "Question", on: { input: (e) => q.label = e.target.value } }),
@@ -276,13 +277,15 @@ function serviceEditor(s = null) {
     h("div", { class: "row" }, field("Prix (en centimes)", inp("price_cents", s.price_cents, { type: "number", min: 0 }), "0 = gratuit. Information affichée, aucun paiement en ligne dans cette version."), field("Devise", inp("currency", s.currency, { maxLength: 3 })), field("Places par créneau", inp("capacity", s.capacity, { type: "number", min: 1 }), ">1 = atelier collectif")),
     h("div", { class: "row" }, field("Lieu", sel("location", Object.entries(LOC), s.location)), field("Précision du lieu", inp("location_detail", s.location_detail, { placeholder: "Adresse, consigne…" }))),
     h("div", { class: "row" }, field("Visioconférence", sel("visio_mode", [["none", "Aucune"], ["jitsi", "Salle Jitsi générée automatiquement"], ["link", "Lien fixe (Zoom, Meet, Teams…)"]], s.visio_mode)), field("Lien fixe (https)", inp("visio_url", s.visio_url, { type: "url" }))),
-    h("div", { class: "row" }, field("Délai minimal (min)", inp("min_notice_min", s.min_notice_min, { type: "number", min: 0 })), field("Réservable jusqu'à (jours)", inp("max_days_ahead", s.max_days_ahead, { type: "number", min: 1 })), field("Pas des créneaux (min)", inp("step_min", s.step_min, { type: "number", min: 0 }), "0 = durée du service")),
+    h("div", { class: "row" }, field("Délai minimal (min)", inp("min_notice_min", s.min_notice_min, { type: "number", min: 0 }), "Utilisé si le champ « Prévenance » ci-dessous est vide."), field("Réservable jusqu'à (jours)", inp("max_days_ahead", s.max_days_ahead, { type: "number", min: 1 })), field("Pas des créneaux (min)", inp("step_min", s.step_min, { type: "number", min: 0 }), "0 = durée du service")),
+    h("h3", {}, "Politiques propres à ce service"), h("p", { class: "muted small" }, "Laissez vide pour appliquer le réglage global" + (G ? ` (annulation : ${G.cancel_limit_hours ? G.cancel_limit_hours + " h" : "aucune limite"} ; rappels : ${G.reminders.join(", ") || "aucun"} h)` : "") + "."),
+    h("div", { class: "row" }, field("Annulation / report possibles jusqu'à (h avant)", inp("cancel_limit_hours", s.cancel_limit_hours ?? "", { type: "number", min: 0, max: 720, placeholder: "global" }), "0 = toujours possible."), field("Rappels (h avant, séparés par des virgules)", inp("reminder_hours", (s.reminder_hours || []).join(", "), { placeholder: "global" })), field("Prévenance minimale (h)", inp("min_notice_hours", s.min_notice_hours ?? "", { type: "number", min: 0, max: 720, placeholder: "délai minimal ci-dessus" }), "Refuse toute réservation à moins de N heures.")),
     field("Couleur", inp("color", s.color, { type: "color" })), chk("require_phone", s.require_phone, "Téléphone obligatoire"), chk("active", s.active, "Visible et réservable"),
     h("h3", {}, "Agendas concernés"), h("div", {}, RESOURCES.map((r) => h("label", { style: "font-weight:400" }, h("input", { type: "checkbox", name: "res", value: r.id, checked: s.resource_ids.includes(r.id) }), r.name))), h("p", { class: "muted small" }, "Aucun coché = tous les agendas actifs."),
     h("h3", {}, "Questions avant le rendez-vous"), qBox);
   const save = async () => {
     const d = fd(f); const body = { name: d.name, description: d.description, duration_min: +d.duration_min, buffer_before: +d.buffer_before, buffer_after: +d.buffer_after, price_cents: +d.price_cents, currency: d.currency.toUpperCase(), capacity: +d.capacity,
-      location: d.location, location_detail: d.location_detail, visio_mode: d.visio_mode, visio_url: d.visio_url, min_notice_min: +d.min_notice_min, max_days_ahead: +d.max_days_ahead, step_min: +d.step_min, color: d.color, require_phone: !!d.require_phone, active: !!d.active,
+      location: d.location, location_detail: d.location_detail, visio_mode: d.visio_mode, visio_url: d.visio_url, min_notice_min: +d.min_notice_min, cancel_limit_hours: d.cancel_limit_hours === "" ? null : +d.cancel_limit_hours, min_notice_hours: d.min_notice_hours === "" ? null : +d.min_notice_hours, reminder_hours: d.reminder_hours, max_days_ahead: +d.max_days_ahead, step_min: +d.step_min, color: d.color, require_phone: !!d.require_phone, active: !!d.active,
       resource_ids: [...f.querySelectorAll("[name=res]:checked")].map((x) => +x.value), questions: qs.filter((q) => q.label.trim()) };
     try { await api(n ? "POST" : "PATCH", n ? "/api/admin/services" : "/api/admin/services/" + s.id, body); toast("Enregistré."); shell(); } catch (e) { toast(e.message, true); return false; }
   };
@@ -300,7 +303,9 @@ async function resourcesPage(el) {
       h("dl", {}, WD_ORDER.map((d) => [h("dt", {}, WD[d]), h("dd", {}, r.availability.filter((a) => a.weekday === d).map((a) => `${a.start}–${a.end}`).join(", ") || h("span", { class: "muted" }, "fermé"))])))),
     h("div", { class: "card" }, h("div", { class: "bar" }, h("h2", {}, "Indisponibilités (congés, absences)"), h("button", { on: { click: () => excEditor() } }, "+ Bloquer une période")),
       exc.length ? h("table", {}, h("tbody", {}, exc.map((x) => h("tr", {}, h("td", {}, fmtShortDay(x.start_ts) + " " + fmtTime(x.start_ts) + " → " + fmtShortDay(x.end_ts) + " " + fmtTime(x.end_ts)), h("td", {}, x.reason, h("div", { class: "muted small" }, x.resource_id ? (RESOURCES.find((r) => r.id === x.resource_id) || {}).name : "Tous les agendas")),
-        h("td", { class: "right" }, h("button", { class: "link", on: { click: () => run(async () => { await api("DELETE", "/api/admin/exceptions/" + x.id); resourcesPage(el); }) } }, "Retirer")))))) : h("p", { class: "muted" }, "Aucune période bloquée.")));
+        h("td", { class: "right" }, h("button", { class: "link", on: { click: () => run(async () => { await api("DELETE", "/api/admin/exceptions/" + x.id); resourcesPage(el); }) } }, "Retirer")))))) : h("p", { class: "muted" }, "Aucune période bloquée.")),
+    h("div", { class: "card", id: "closures" }));
+  closuresCard($("#closures", el), U_YEAR());
 }
 function resourceEditor(r = null) {
   const n = !r; r = r || { name: "", kind: "person", color: "#5b4cf5", active: true, availability: [{ weekday: 1, start: "09:00", end: "12:00" }, { weekday: 1, start: "14:00", end: "18:00" }] };
@@ -314,9 +319,54 @@ function resourceEditor(r = null) {
   if (!n) acts.push({ label: "Supprimer", class: "danger", run: async () => { if (!confirm("Supprimer cet agenda ?")) return false; try { await api("DELETE", "/api/admin/resources/" + r.id); shell(); } catch (e) { toast(e.message, true); return false; } } });
   modal(n ? "Nouvel agenda" : r.name, f, acts);
 }
+/** Liste les rendez-vous en conflit (ils restent en place : à déplacer ou annuler à la main). */
+const U_YEAR = () => parts(Date.now()).year;
+function showConflicts(title, list, notified) {
+  modal(title, h("div", {}, h("p", {}, `${list.length} rendez-vous existant(s) tombent sur cette fermeture. Ils n'ont pas été annulés.`, notified ? ` ${notified} client(s) prévenu(s) par courriel.` : " Aucun courriel envoyé."),
+    h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, ["Date", "Client", "Service", "Réf."].map((x) => h("th", {}, x)))),
+      h("tbody", {}, list.map((x) => h("tr", {}, h("td", {}, fmtShortDay(x.start) + " " + fmtTime(x.start)), h("td", {}, x.name, h("div", { class: "muted small" }, x.email)), h("td", {}, x.service, x.closure ? h("div", { class: "muted small" }, x.closure) : null), h("td", {}, x.ref))))))), []);
+}
+const MONTHS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
+const dmFmt = (d, m) => `${d} ${MONTHS[m - 1]}`;
+async function closuresCard(el, year, previewCountry) {
+  const q = new URLSearchParams({ year }); if (previewCountry !== undefined) q.set("country", previewCountry);
+  const C = await api("GET", "/api/admin/closures?" + q);
+  const reopened = new Set(C.reopened);
+  const redraw = (y, pc) => closuresCard(el, y, pc);
+  const yearSel = h("select", { on: { change: (e) => redraw(+e.target.value, C.country) } }, [year - 1, year, year + 1].map((y) => h("option", { value: y, selected: y === year }, y)));
+  const countrySel = h("select", { on: { change: (e) => redraw(year, e.target.value) } }, h("option", { value: "" }, "Aucun jour férié"), C.countries.map((c) => h("option", { value: c.code, selected: c.code === C.country }, `${c.code} — ${c.name}`)));
+  const notify = h("input", { type: "checkbox" });
+  const boxes = C.holidays.map((x) => { const cb = h("input", { type: "checkbox", checked: !reopened.has(x.id), value: x.id }); return [x, cb]; });
+  const saveHol = () => run(async () => {
+    const all = new Set(C.reopened); for (const [x, cb] of boxes) { if (cb.checked) all.delete(x.id); else all.add(x.id); }
+    const r = await api("PUT", "/api/admin/closures/holidays", { country: C.country, reopened: [...all], notify: notify.checked });
+    toast("Jours fériés enregistrés."); redraw(year, undefined); if (r.conflicts.length) showConflicts("Jours fériés", r.conflicts, r.notified);
+  });
+  const annual = C.annual.map((a) => h("tr", {}, h("td", {}, a.label), h("td", {}, `${dmFmt(a.start_day, a.start_month)} → ${dmFmt(a.end_day, a.end_month)}`), h("td", {}, h("label", { style: "font-weight:400" }, h("input", { type: "checkbox", checked: a.active, on: { change: (e) => run(async () => { const r = await api("PATCH", "/api/admin/closures/annual/" + a.id, { active: e.target.checked, notify: false }); redraw(year, undefined); if (r.conflicts.length) showConflicts("Fermeture réactivée", r.conflicts, 0); }) } }), " Active")),
+    h("td", { class: "right" }, h("button", { class: "link", on: { click: () => { if (confirm("Supprimer cette fermeture ?")) run(async () => { await api("DELETE", "/api/admin/closures/annual/" + a.id); redraw(year, undefined); }); } } }, "Supprimer"))));
+  mount(el, h("div", { class: "bar" }, h("h2", {}, "Fermetures et jours fériés")),
+    h("p", { class: "muted small" }, "Aucun créneau n'est proposé les jours fermés. Les rendez-vous déjà pris ne sont jamais supprimés : ils sont listés pour que vous les traitiez."),
+    h("h3", {}, "Jours fériés"), h("div", { class: "row" }, field("Pays", countrySel), field("Année", yearSel)),
+    C.holidays.length ? h("table", {}, h("tbody", {}, boxes.map(([x, cb]) => h("tr", {}, h("td", {}, h("label", { style: "font-weight:400" }, cb, " ", x.name)), h("td", {}, fmtDay(zoned(+x.date.slice(0, 4), +x.date.slice(5, 7), +x.date.slice(8), 12, 0))))))) : h("p", { class: "muted" }, "Aucun pays choisi."),
+    h("p", { class: "muted small" }, "Case cochée = établissement fermé ce jour-là ; décochez un férié pour rester ouvert. Le pays est enregistré avec le bouton ci-dessous."),
+    h("label", { style: "font-weight:400" }, notify, " Prévenir par courriel les clients touchés (désactivé par défaut ; rien n'est annulé)"),
+    h("div", { class: "row fit", style: "margin-top:8px" }, h("button", { class: "primary", on: { click: () => { C.country = countrySel.value; saveHol(); } } }, "Enregistrer les jours fériés")),
+    h("div", { class: "bar", style: "margin-top:20px" }, h("h3", {}, "Fermetures annuelles"), h("button", { on: { click: () => annualEditor(() => redraw(year, undefined)) } }, "+ Ajouter")),
+    annual.length ? h("table", {}, h("tbody", {}, annual)) : h("p", { class: "muted" }, "Aucune fermeture annuelle (ex. 24 décembre → 2 janvier)."));
+}
+function annualEditor(done) {
+  const dayIn = (name, v) => inp(name, v, { type: "number", min: 1, max: 31 }), monthSel = (name, v) => sel(name, MONTHS.map((m, i) => [i + 1, m]), v);
+  const f = h("form", { on: { submit: (e) => e.preventDefault() } }, field("Libellé", inp("label", "", { required: true, maxLength: 80, placeholder: "Congés de fin d'année" })),
+    h("div", { class: "row" }, field("Du (jour)", dayIn("start_day", 24)), field("Mois", monthSel("start_month", 12))), h("div", { class: "row" }, field("Au (jour)", dayIn("end_day", 2)), field("Mois", monthSel("end_month", 1))),
+    h("p", { class: "muted small" }, "Se répète chaque année. Une fin antérieure au début (24 déc. → 2 janv.) chevauche le changement d'année."), chk("notify", false, "Prévenir par courriel les clients touchés (rien n'est annulé)"));
+  modal("Nouvelle fermeture annuelle", f, [{ label: "Ajouter", class: "primary", run: async () => { const d = fd(f); try {
+    const r = await api("POST", "/api/admin/closures/annual", { label: d.label, start_day: +d.start_day, start_month: +d.start_month, end_day: +d.end_day, end_month: +d.end_month, notify: !!d.notify });
+    toast("Fermeture ajoutée."); done(); if (r.conflicts.length) showConflicts("Fermeture ajoutée", r.conflicts, r.notified);
+  } catch (e) { toast(e.message, true); return false; } } }]);
+}
 function excEditor() {
-  const f = h("form", { on: { submit: (e) => e.preventDefault() } }, field("Début", inp("start", "", { type: "datetime-local", required: true })), field("Fin", inp("end", "", { type: "datetime-local", required: true })), field("Agenda", sel("resource_id", [["", "Tous"], ...RESOURCES.map((r) => [r.id, r.name])], "")), field("Motif", inp("reason")));
-  modal("Bloquer une période", f, [{ label: "Bloquer", class: "primary", run: async () => { const d = fd(f); try { const r = await api("POST", "/api/admin/exceptions", { start: fromLocalInput(d.start), end: fromLocalInput(d.end), resource_id: d.resource_id || null, reason: d.reason }); toast(r.conflicts ? `Bloqué — attention : ${r.conflicts} rendez-vous existant(s) sur cette période.` : "Période bloquée.", !!r.conflicts); shell(); } catch (e) { toast(e.message, true); return false; } } }]);
+  const f = h("form", { on: { submit: (e) => e.preventDefault() } }, field("Début", inp("start", "", { type: "datetime-local", required: true })), field("Fin", inp("end", "", { type: "datetime-local", required: true })), field("Agenda", sel("resource_id", [["", "Tous"], ...RESOURCES.map((r) => [r.id, r.name])], "")), field("Motif", inp("reason")), chk("notify", false, "Prévenir par courriel les clients dont le rendez-vous est touché (rien n'est annulé)"));
+  modal("Bloquer une période", f, [{ label: "Bloquer", class: "primary", run: async () => { const d = fd(f); try { const r = await api("POST", "/api/admin/exceptions", { start: fromLocalInput(d.start), end: fromLocalInput(d.end), resource_id: d.resource_id || null, reason: d.reason, notify: !!d.notify }); toast("Période bloquée."); shell(); if (r.conflicts.length) showConflicts("Période bloquée", r.conflicts, r.notified); } catch (e) { toast(e.message, true); return false; } } }]);
 }
 
 /* ---------- personnalisation ---------- */
