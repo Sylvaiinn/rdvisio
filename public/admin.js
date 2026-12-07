@@ -117,8 +117,47 @@ function loginScreen(cfg) {
 /* ---------- coque ---------- */
 const PAGES = [
   ["dashboard", "Tableau de bord", dashboard, false, "grid"], ["agenda", "Agenda", agendaPage, false, "calendar"], ["bookings", "Rendez-vous", bookingsPage, false, "list"], ["waitlist", "Liste d'attente", waitlistPage, false, "users"], ["services", "Services", servicesPage, true, "layers"], ["resources", "Agendas et horaires", resourcesPage, true, "clock"],
-  ["settings", "Personnalisation", settingsPage, true, "sparkles"], ["email", "Courriels", emailPage, true, "mail"], ["mailtpl", "Modèles de courriels", mailtplPage, true, "pencil"], ["sms", "Messages courts (SMS)", smsPage, true, "phone"], ["access", "Accès", accessPage, true, "key"], ["team", "Équipe", teamPage, true, "users"], ["integrations", "Intégrations", integrationsPage, true, "plug"], ["audit", "Journal d'audit", auditPage, true, "shield"], ["privacy", "Données personnelles", privacyPage, true, "shield"], ["account", "Mon compte", accountPage, false, "user"], ["about", "À propos", aboutPage, true, "info"],
+  ["settings", "Personnalisation", settingsPage, true, "sparkles"], ["email", "Courriels (SMTP)", emailPage, true, "mail"], ["mailtpl", "Modèles de courriels", mailtplPage, true, "pencil"], ["sms", "Messages courts (SMS)", smsPage, true, "phone"], ["access", "Accès (SSO)", accessPage, true, "key"], ["team", "Équipe", teamPage, true, "users"], ["integrations", "Intégrations", integrationsPage, true, "plug"], ["audit", "Journal d'audit", auditPage, true, "shield"], ["privacy", "Données personnelles", privacyPage, true, "shield"], ["account", "Mon compte", accountPage, false, "user"], ["about", "À propos", aboutPage, true, "info"],
 ];
+/* Menu : groupes. "flat" = entrées directes ; "tabs" = une entrée qui ouvre une page à sous-onglets ; sinon groupe dépliable. */
+const MENU = [
+  { id: "activity", label: "Activité", flat: true, items: ["dashboard", "agenda", "bookings", "waitlist"] },
+  { id: "offer", label: "Offre", icon: "layers", items: ["services", "resources"] },
+  { id: "comm", label: "Communication", icon: "mail", tabs: ["email", "mailtpl", "sms"] },
+  { id: "look", label: "Apparence", icon: "sparkles", items: ["settings"] },
+  { id: "access", label: "Accès et équipe", icon: "key", tabs: ["access", "team"] },
+  { id: "data", label: "Données et sécurité", icon: "shield", tabs: ["audit", "privacy"] },
+  { id: "system", label: "Système", icon: "plug", tabs: ["integrations", "about"] },
+];
+const pageById = (id) => PAGES.find((p) => p[0] === id);
+const pageVisible = (id) => { const p = pageById(id); return !!p && (!p[3] || isAdmin()); };
+const NAV_KEY = "rdv-nav-open";
+const navOpen = () => { try { const v = JSON.parse(localStorage.getItem(NAV_KEY) || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; } };
+// sous-onglets : composant unique, liens simples (retour navigateur natif)
+function subTabs(ids, curId) {
+  return h("nav", { class: "subtabs", "aria-label": "Sections" }, ids.filter(pageVisible).map((id) => h("a", { href: "#" + id, class: "subtab", "aria-current": id === curId ? "page" : null }, pageById(id)[1])));
+}
+function navLink(id, cur, label, ic) { const p = pageById(id); return h("a", { class: "nav", href: "#" + id, "aria-current": id === cur ? "page" : null }, icon(ic || p[4]), h("span", {}, label || p[1])); }
+function sideMenu(cur) {
+  const open = navOpen();
+  return MENU.map((g) => {
+    const vis = (g.tabs || g.items).filter(pageVisible);
+    if (!vis.length) return null;
+    const here = vis.includes(cur);
+    if (g.flat) return vis.map((id) => navLink(id, cur));
+    if (g.tabs) return h("a", { class: "nav", href: "#" + vis[0], "aria-current": here ? "page" : null }, icon(g.icon), h("span", {}, g.label));
+    if (vis.length === 1) return navLink(vis[0], cur, g.label, g.icon);
+    const isOpen = here || !!open[g.id];
+    const list = h("div", { class: "navsub", id: "navg-" + g.id }, vis.map((id) => navLink(id, cur)));
+    const btn = h("button", { type: "button", class: "nav navgroup", "aria-expanded": String(isOpen), "aria-controls": "navg-" + g.id, on: { click: () => {
+      if (here) return; // le groupe de la page courante reste ouvert
+      const o = btn.getAttribute("aria-expanded") !== "true"; btn.setAttribute("aria-expanded", String(o)); wrap.classList.toggle("open", o);
+      const st = navOpen(); st[g.id] = o; try { localStorage.setItem(NAV_KEY, JSON.stringify(st)); } catch {}
+    } } }, icon(g.icon), h("span", {}, g.label), icon("right"));
+    const wrap = h("div", { class: "navwrap" + (isOpen ? " open" : "") }, btn, list);
+    return wrap;
+  });
+}
 async function shell() {
   const page = (location.hash.slice(1) || "dashboard").split("?")[0];
   const cur = PAGES.find((p) => p[0] === page && (!p[3] || isAdmin())) || PAGES[0];
@@ -126,12 +165,17 @@ async function shell() {
   document.title = `${cur[1]} — ${APPINFO.name}`;
   mount(root, h("div", { class: "app" },
     h("nav", { class: "side", "aria-label": "Navigation" }, h("div", { class: "brandrow" }, h("img", { src: "/static/logo.svg", alt: "" }), h("div", {}, h("b", {}, APPINFO.name), h("span", {}, "Administration"))),
-      PAGES.filter((p) => !p[3] || isAdmin()).map((p) => h("a", { class: "nav", href: "#" + p[0], "aria-current": p[0] === cur[0] ? "page" : null }, icon(p[4]), h("span", {}, p[1]))),
+      sideMenu(cur[0]),
       h("div", { class: "sep" }), h("a", { class: "nav", href: "/book", target: "_blank", rel: "noopener" }, icon("external"), h("span", {}, "Page de réservation")),
+      h("div", { class: "acct" }, navLink("account", cur[0])),
       h("div", { class: "who" }, h("b", {}, ME.name), h("div", { class: "muted" }, ROLE[ME.role]), h("button", { class: "link", style: "padding:6px 0 0", on: { click: logout } }, icon("logout"), "Se déconnecter"))), content));
+  const navEl = root.querySelector("nav.side"), curLink = navEl && navEl.querySelector("[aria-current=page]"); if (curLink && navEl.scrollWidth > navEl.clientWidth) navEl.scrollLeft = Math.max(0, curLink.offsetLeft - 60); // barre horizontale (mobile)
   [SERVICES, RESOURCES] = await Promise.all([api("GET", "/api/admin/services").then((r) => r.items), api("GET", "/api/admin/resources").then((r) => r.items)]);
   SETTINGS = (await api("GET", "/api/admin/settings")).settings;
-  await run(() => cur[2](content, new URLSearchParams(location.hash.split("?")[1] || "")));
+  const grp = MENU.find((g) => g.tabs && g.tabs.includes(cur[0]));
+  let target = content;
+  if (grp) { target = h("div", { class: "tabbody" }); const tabs = subTabs(grp.tabs, cur[0]); content.append(tabs, target); const ct = tabs.querySelector("[aria-current=page]"); if (ct && tabs.scrollWidth > tabs.clientWidth) tabs.scrollLeft = Math.max(0, ct.offsetLeft - 40); }
+  await run(() => cur[2](target, new URLSearchParams(location.hash.split("?")[1] || "")));
   if (isAdmin() && SETTINGS.update_check && cur[0] !== "about") run(() => updateBanner(content));
 }
 async function logout() { await run(async () => { await api("POST", "/api/admin/logout", {}); ME = null; setCsrf(null); boot(); }); }
@@ -149,8 +193,8 @@ async function dashboard(el) {
   const hello = new Intl.DateTimeFormat("fr-FR", { weekday: "long", day: "numeric", month: "long", timeZone: d.tz }).format(new Date());
   mount(el, pageHead("Bonjour " + ME.name.split(" ")[0] + "", hello.charAt(0).toUpperCase() + hello.slice(1), h("button", { class: "primary", on: { click: () => newBooking() } }, icon("plus"), "Nouveau rendez-vous")),
     d.busy_stale ? h("div", { class: "notice warn" }, icon("alert"), h("div", {}, `${d.busy_stale} calendrier(s) externe(s) non synchronisé(s) depuis longtemps : les derniers événements connus sont utilisés. `, h("a", { href: "#resources" }, "Voir l'état"))) : null,
-    !APPINFO.smtp ? h("div", { class: "notice warn" }, icon("alert"), h("div", {}, "L'envoi d'e-mails n'est pas configuré : les clients ne reçoivent ni confirmation ni rappel. ", h("a", { href: "#email" }, "Configurer les courriels"))) : null,
-    !SERVICES.length ? h("div", { class: "card" }, h("h2", {}, "Démarrage rapide"), h("p", { class: "muted" }, "Aucun service n'existe encore. Partez d'un modèle métier prêt à l'emploi, ou créez vos services un par un."), h("div", { class: "row fit" }, h("a", { class: "btn primary", href: "#settings" }, icon("sparkles"), "Choisir un modèle"), h("a", { class: "btn", href: "#services" }, "Créer un service"))) : null,
+    !APPINFO.smtp && isAdmin() ? h("div", { class: "notice warn" }, icon("alert"), h("div", {}, "L'envoi d'e-mails n'est pas configuré : les clients ne reçoivent ni confirmation ni rappel. ", h("a", { href: "#email" }, "Configurer les courriels"))) : null,
+    !SERVICES.length && isAdmin() ? h("div", { class: "card" }, h("h2", {}, "Démarrage rapide"), h("p", { class: "muted" }, "Aucun service n'existe encore. Partez d'un modèle métier prêt à l'emploi, ou créez vos services un par un."), h("div", { class: "row fit" }, h("a", { class: "btn primary", href: "#settings" }, icon("sparkles"), "Choisir un modèle"), h("a", { class: "btn", href: "#services" }, "Créer un service"))) : null,
     h("div", { class: "stats" }, [["calendar", "À venir (30 jours)", n.confirmed], ["check", "Réalisés (30 jours)", s.done + s.confirmed], ["ban", "Annulés (30 jours)", s.cancelled], ["trend", "Taux d'absence", Math.round(s.noshow_rate * 100) + " %"]].map(([ic, l, v]) => h("div", { class: "stat" }, h("div", { class: "ic" }, icon(ic)), h("span", { class: "l" }, l), h("b", {}, v)))),
     h("div", { class: "cols" },
       h("div", {}, h("div", { class: "card" }, h("h2", {}, "Aujourd'hui"), d.today.length ? d.today.map(itemRow) : h("div", { class: "empty" }, icon("calendar"), h("span", {}, "Rien de prévu aujourd'hui."))),
