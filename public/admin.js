@@ -346,6 +346,7 @@ async function serviceEditor(s = null) {
     h("div", { class: "row" }, field("Visioconférence", sel("visio_mode", [["none", "Aucune"], ["jitsi", "Salle Jitsi générée automatiquement"], ["link", "Lien fixe (Zoom, Meet, Teams…)"]], s.visio_mode)), field("Lien fixe (https)", inp("visio_url", s.visio_url, { type: "url" }))),
     h("div", { class: "row" }, field("Délai minimal (min)", inp("min_notice_min", s.min_notice_min, { type: "number", min: 0 }), "Utilisé si le champ « Prévenance » ci-dessous est vide."), field("Réservable jusqu'à (jours)", inp("max_days_ahead", s.max_days_ahead, { type: "number", min: 1 })), field("Pas des créneaux (min)", inp("step_min", s.step_min, { type: "number", min: 0 }), "0 = durée du service")),
     h("h3", {}, "Paiement par lien externe"), h("p", { class: "muted small" }, "Actif seulement si « Paiement par lien externe » est activé dans les réglages. L'application ne contient aucun code de fournisseur : collez ici le lien (Stripe, Mollie, PayPal, page de virement…)."),
+    SETTINGS.payment_enabled ? null : h("div", { class: "notice warn" }, icon("alert"), "Le paiement par lien est désactivé pour l'instant : ces champs ne servent pas tant qu'il n'est pas activé dans ", h("a", { href: "#settings" }, "Personnalisation › Paiement par lien externe"), "."),
     h("div", { class: "row" }, field("Lien de paiement (https ; vide = pas de paiement)", inp("payment_url", s.payment_url || "", { type: "url", placeholder: "https://…" })), field("Acompte (en centimes)", inp("deposit_cents", s.deposit_cents || 0, { type: "number", min: 0 }), "0 = prix complet. Informatif : montré au client, jamais contrôlé.")),
     field("Instruction affichée au client", h("textarea", { name: "payment_note", maxLength: 1000, placeholder: "Texte par défaut si vide" }, s.payment_note || "")),
     h("h3", {}, "Politiques propres à ce service"), h("p", { class: "muted small" }, "Laissez vide pour appliquer le réglage global" + (G ? ` (annulation : ${G.cancel_limit_hours ? G.cancel_limit_hours + " h" : "aucune limite"} ; rappels : ${G.reminders.join(", ") || "aucun"} h)` : "") + "."),
@@ -751,7 +752,9 @@ async function aboutPage(el) {
   const row = (k, v) => h("tr", {}, h("th", { style: "width:14em;text-align:left" }, k), h("td", {}, v));
   const when = (ms) => ms ? fmtShortDay(ms) + " " + fmtTime(ms) : "—";
   const reload = () => aboutPage(el);
+  const noRelease = !!u.error && !u.latest && /Aucune release/.test(u.error);
   const state = !u.enabled ? h("span", { class: "badge" }, "Vérification désactivée")
+    : noRelease ? h("span", { class: "badge" }, "Aucune release publiée")
     : u.error && !u.latest ? h("span", { class: "badge cancelled" }, "Vérification impossible")
     : u.available ? h("span", { class: "badge pending" }, "Mise à jour disponible") : u.up_to_date ? h("span", { class: "badge done" }, "À jour") : h("span", { class: "badge" }, "Pas encore vérifié");
   const st = u.updater;
@@ -761,14 +764,14 @@ async function aboutPage(el) {
       h("p", { class: "muted small" }, "Si la nouvelle version ne démarre pas correctement, l'ancienne est rétablie automatiquement.")),
     [{ label: "Sauvegarder et mettre à jour", class: "primary", run: async () => { try { await api("POST", "/api/admin/update/apply", {}); toast("Demande envoyée."); reload(); } catch (e) { toast(e.message, true); return false; } } }]);
   mount(el, pageHead("À propos", "Version en marche et mises à jour."),
-    h("div", { class: "card" }, h("table", {}, h("tbody", {},
+    h("div", { class: "card" }, h("table", { class: "kv" }, h("tbody", {},
       row("Version en marche", u.current), row("Schéma de base", `${u.schema} (attendu : ${u.schema_expected})`), row("Démarrage", when(u.started_at)),
       row("Dernière version connue", u.latest || "—"), row("État", state), row("Dernière vérification", when(u.checked_at)), row("Dépôt", u.repo)))),
-    u.error ? notice("Dernière vérification : " + u.error, "warn") : null,
+    u.error && !noRelease ? notice("Dernière vérification : " + u.error, "warn") : null,
     h("div", { class: "card" }, h("h2", {}, "Mises à jour"),
       h("p", { class: "muted small" }, "Lorsque la vérification est activée, l'application interroge l'API publique de GitHub (releases/latest) au plus une fois toutes les 12 h. Rien sur votre instance n'est envoyé. Désactivée par défaut."),
-      h("div", { class: "row fit" }, chk("update_check", u.enabled, "Vérifier les nouvelles versions"),
-        h("button", { on: { click: () => run(async () => { await api("PUT", "/api/admin/settings", { update_check: !u.enabled }); SETTINGS.update_check = !u.enabled; reload(); }) } }, u.enabled ? "Désactiver" : "Activer"),
+      h("div", { class: "row fit", style: "align-items:center;gap:12px" }, h("span", {}, "Vérification des nouvelles versions : ", h("strong", {}, u.enabled ? "activée" : "désactivée")),
+        h("button", { on: { click: () => run(async () => { await api("PUT", "/api/admin/settings", { update_check: !u.enabled }); SETTINGS.update_check = !u.enabled; reload(); }) } }, u.enabled ? "Désactiver" : "Activer la vérification"),
         u.enabled ? h("button", { on: { click: () => run(async () => { await api("POST", "/api/admin/update/check", {}); toast("Vérification effectuée."); reload(); }) } }, "Vérifier maintenant") : null,
         u.can_update && ME.role === "owner" ? h("button", { class: "primary", on: { click: confirmUpdate } }, "Mettre à jour vers la " + u.latest) : null),
       u.available && u.updater_mounted && ME.role !== "owner" ? h("p", { class: "muted small" }, "Seul le propriétaire peut lancer la mise à jour.") : null,
