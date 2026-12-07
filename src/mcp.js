@@ -69,7 +69,7 @@ function make(app) {
     if (id === undefined) return null; // notification
     switch (method) {
       case "initialize":
-        return ok(id, { protocolVersion: (params && params.protocolVersion) || "2025-03-26", capabilities: { tools: { listChanged: false } }, serverInfo: { name: "rdvisio", version: "1.1.0" }, instructions: "Gestion d'un agenda de rendez-vous. Les dates sont en millisecondes Unix UTC ; `find_slots` renvoie aussi un champ iso. N'envoyez jamais un message à un client (notify=true) sans confirmation explicite de l'utilisateur." });
+        return ok(id, { protocolVersion: (params && params.protocolVersion) || "2025-03-26", capabilities: { tools: { listChanged: false } }, serverInfo: { name: "rdvisio", version: "1.1.1" }, instructions: "Gestion d'un agenda de rendez-vous. Les dates sont en millisecondes Unix UTC ; `find_slots` renvoie aussi un champ iso. N'envoyez jamais un message à un client (notify=true) sans confirmation explicite de l'utilisateur." });
       case "ping": return ok(id, {});
       case "tools/list": return ok(id, { tools: TOOLS.filter((t) => auth.can(c, t.scope === "read" ? "bookings:read" : "bookings:write")).map((t) => ({ name: t.name, description: t.description, inputSchema: t.input, annotations: { readOnlyHint: !!t.ro, destructiveHint: !!t.destructive, idempotentHint: !!t.ro, openWorldHint: false } })) });
       case "tools/call": {

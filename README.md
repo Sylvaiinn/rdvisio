@@ -33,11 +33,11 @@ rdv.example.org {
 | E-mails | confirmation avec .ics, annulation, déplacement, rappels (par défaut J-1 et H-2), copie au professionnel ; **serveur SMTP configurable dans l'interface** (Gmail avec mot de passe d'application, Resend, Brevo, OVH…), mot de passe chiffré, bouton de test |
 | Personnalisation | nom, couleur, logo, accroche, textes, vocabulaire (client → patient…), pied de page, mentions légales, modèles métier |
 | Intégration | page embarquable (`?embed=1`, `EMBED_ORIGINS`), flux iCalendar, API REST, webhooks signés, serveur MCP |
-| Équipe | rôles propriétaire / administrateur / équipe, double authentification TOTP avec codes de secours, SSO OpenID Connect |
+| Équipe | rôles propriétaire / administrateur / équipe, double authentification TOTP (QR code, codes de secours), SSO OpenID Connect |
 | Interface | agenda hebdomadaire (clic pour créer), tableau de bord, calendrier mensuel côté client, thème clair/sombre automatique, police Geist embarquée (aucune ressource externe) |
 | Exploitation | journal d'audit (CSV, JSON, SIEM, sortie standard), conservation configurable, sauvegarde quotidienne chiffrée, export CSV |
 
-Hors périmètre de cette version : paiement en ligne (le prix est affiché seulement), SMS, QR code d'enrôlement TOTP (clé à saisir), traduction anglaise, synchronisation bidirectionnelle avec Google/Outlook (lecture seule via le flux iCal), multi-établissements, application mobile native.
+Hors périmètre de cette version : paiement en ligne (le prix est affiché seulement), SMS, traduction anglaise, synchronisation bidirectionnelle avec Google/Outlook (lecture seule via le flux iCal), multi-établissements, application mobile native.
 
 ## Configuration
 
@@ -94,7 +94,7 @@ Webhooks : `booking.created`, `booking.cancelled`, `booking.moved`, `booking.sta
 
 ```bash
 node --version      # 22.13 ou plus (node:sqlite)
-npm test            # 29 tests : moteur de créneaux, fuseaux, auth, TOTP, MCP, webhooks, sauvegarde
+npm test            # 30 tests : moteur de créneaux, fuseaux, auth, TOTP, MCP, webhooks, sauvegarde
 DATA_DIR=./data PORT=3000 node src/server.js
 ```
 
