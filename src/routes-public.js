@@ -51,7 +51,7 @@ function register(app, router) {
       name: brandName(), tagline: s.tagline, logo_url: s.logo_url, color: s.brand_color, tz: s.tz, locale: s.locale, vocab: s.vocab, footer: s.footer, legal_url: s.legal_url,
       enabled: s.public_enabled, email: !!app.mail.smtpConfig(), powered_by: s.show_powered_by, waitlist: s.waitlist_enabled, services, ticket: ticket(),
       needs_setup: num(db.prepare("SELECT COUNT(*) c FROM users").get().c) === 0,
-      auth: { local: cfg.localAuth, oidc: cfg.oidc ? { label: cfg.oidc.label } : null },
+      auth: { local: cfg.localAuth, providers: app.sso.publicProviders() },
     });
   });
 

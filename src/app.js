@@ -15,6 +15,7 @@ function build(overrides = {}) {
   app.mail = require("./mail").make(app);
   app.bookings = require("./bookings").make(app);
   app.auth = require("./auth").make(app);
+  app.sso = require("./sso").make(app);
   const router = createRouter();
   require("./routes-public").register(app, router);
   require("./routes-admin").register(app, router);

@@ -26,7 +26,7 @@ function register(app, router) {
   router.get("/api/admin/me", (c) => {
     auth.resolve(c);
     if (!c.user) throw new U.HttpError(401, "Non connecté.");
-    c.json(200, { user: auth.pubUser(c.user), csrf: c.session.csrf, app: { name: settings.get("brand_name") || cfg.appName, public_url: cfg.publicUrl, mcp: cfg.mcp, webhooks: cfg.webhooks, smtp: !!app.mail.smtpConfig(), oidc: !!cfg.oidc } });
+    c.json(200, { user: auth.pubUser(c.user), csrf: c.session.csrf, app: { name: settings.get("brand_name") || cfg.appName, public_url: cfg.publicUrl, mcp: cfg.mcp, webhooks: cfg.webhooks, smtp: !!app.mail.smtpConfig(), oidc: app.sso.publicProviders().length > 0 } });
   });
   router.post("/api/admin/setup", (c) => {
     if (!auth.sameOrigin(c)) throw new U.HttpError(403, "Origine refusée.");
@@ -46,8 +46,15 @@ function register(app, router) {
     const csrf = auth.createSession(c, u);
     c.json(201, { user: auth.pubUser(u), csrf });
   });
-  router.get("/auth/login", (c) => auth.oidcStart(c));
-  router.get("/auth/callback", (c) => auth.oidcCallback(c));
+  router.get("/auth/login", (c) => app.sso.start(c, "oidc"));
+  router.get("/auth/callback", (c) => app.sso.callback(c, "oidc"));
+  router.get("/auth/google/login", (c) => app.sso.start(c, "google"));
+  router.get("/auth/google/callback", (c) => app.sso.callback(c, "google"));
+  router.get("/api/admin/sso/pending-link", (c) => c.json(200, { pending: app.sso.pendingLink(c) }));
+  router.post("/api/admin/sso/link", (c) => {
+    if (!auth.sameOrigin(c)) throw new U.HttpError(403, "Origine refusée.");
+    c.json(200, app.sso.link(c));
+  });
 
   router.post("/api/admin/me/password", (c) => {
     A(c, null); if (!c.user) throw new U.HttpError(403, "Réservé à la session web.");
@@ -304,7 +311,7 @@ function register(app, router) {
   });
 
   /* ---------- réglages et modèles ---------- */
-  const envInfo = () => ({ public_url: cfg.publicUrl, smtp: (app.mail.smtpConfig() || {}).source || null, oidc: cfg.oidc ? cfg.oidc.label : null, mcp: cfg.mcp, webhooks: cfg.webhooks, siem: !!cfg.siem, audit_stdout: cfg.auditStdout, backup_auto: cfg.backupAuto, backup_encrypted: !!cfg.backupKey, retention: { audit_days: cfg.auditRetentionDays, ip_days: cfg.ipRetentionDays } });
+  const envInfo = () => ({ public_url: cfg.publicUrl, smtp: (app.mail.smtpConfig() || {}).source || null, sso: app.sso.publicProviders().map((p) => p.id), mcp: cfg.mcp, webhooks: cfg.webhooks, siem: !!cfg.siem, audit_stdout: cfg.auditStdout, backup_auto: cfg.backupAuto, backup_encrypted: !!cfg.backupKey, retention: { audit_days: cfg.auditRetentionDays, ip_days: cfg.ipRetentionDays } });
   router.get("/api/admin/settings", (c) => {
     A(c, "config:read");
     const s = settings.all(); const feed = s.ical_token ? `${cfg.publicUrl}/ical/${s.ical_token}.ics` : null; delete s.ical_token;
@@ -465,6 +472,16 @@ function register(app, router) {
     c.text(200, csv, "text/csv; charset=utf-8", { "content-disposition": 'attachment; filename="audit.csv"' });
   });
   router.get("/api/admin/retention", (c) => { A(c, "audit:read"); c.json(200, { audit_days: cfg.auditRetentionDays, ip_days: cfg.ipRetentionDays, outbox_days: 30, webhook_deliveries_days: 14, sessions: "à l'expiration" }); });
+  /* ---------- accès : fournisseurs de connexion (secrets chiffrés, jamais renvoyés) ---------- */
+  const sessionOnly0 = (c) => { if (c.token) throw new U.HttpError(403, "Réservé à la session web."); };
+  router.get("/api/admin/sso", (c) => { A(c, "config:write"); sessionOnly0(c); c.json(200, app.sso.view()); });
+  router.put("/api/admin/sso", (c) => { const ctx = A(c, "config:write"); sessionOnly0(c); c.json(200, app.sso.save(c.body, ctx)); });
+  router.delete("/api/admin/sso/:id", (c) => { const ctx = A(c, "config:write"); sessionOnly0(c); c.json(200, app.sso.remove(c.params.id, ctx)); });
+  router.post("/api/admin/sso/:id/test", async (c) => {
+    A(c, "config:write"); sessionOnly0(c);
+    if (!limiter.hit("sso-test:" + c.user.id, 20, 600000)) throw new U.HttpError(429, "Trop d'essais.");
+    c.json(200, await app.sso.test(c.params.id));
+  });
   /* ---------- configuration SMTP (mot de passe chiffré, jamais renvoyé) ---------- */
   const smtpView = () => { const c = app.mail.smtpConfig(); return c ? { source: c.source, host: c.host, port: c.port, secure: c.secure, user: c.user, from: c.from || "", has_password: !!c.pass } : { source: null }; };
   const sessionOnly = (c) => { if (c.token) throw new U.HttpError(403, "Réservé à la session web."); };

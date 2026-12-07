@@ -19,6 +19,17 @@ const fd = (form) => Object.fromEntries(new FormData(form));
 const statusBadge = (s) => h("span", { class: "badge " + s }, STATUS[s] || s);
 
 /* ---------- connexion / installation ---------- */
+const AUTH_ERRORS = {
+  forbidden: "Accès refusé : ce compte n'est autorisé par aucun groupe ni domaine. Demandez à un administrateur de l'ouvrir.",
+  state: "La session de connexion a expiré. Réessayez.",
+  exists: "Un compte existe déjà avec cette adresse et ne peut pas être rattaché.",
+  disabled: "Ce compte est désactivé.",
+  email: "Le fournisseur n'a pas transmis d'adresse e-mail vérifiée. Un administrateur peut autoriser les adresses non vérifiées dans Accès.",
+  mfa: "Le fournisseur n'a pas confirmé une double authentification, exigée par cette instance.",
+  claims: "La réponse du fournisseur est invalide (émetteur, client ou délai).",
+  token: "Le fournisseur a refusé l'échange du code : vérifiez l'identifiant et le secret client.",
+  error: "Le fournisseur est injoignable ou a répondu de façon inattendue.",
+};
 async function boot() {
   try {
     const r = await api("GET", "/api/admin/me");
@@ -27,7 +38,22 @@ async function boot() {
     return shell();
   } catch (e) { if (e.status !== 401) return mount(root, h("main", { class: "card" }, notice(e.message))); }
   const cfg = await api("GET", "/api/public/config");
+  const link = new URLSearchParams(location.search).get("link");
+  if (link) { const pend = await api("GET", "/api/admin/sso/pending-link"); if (pend.pending) return linkScreen(cfg, pend.pending); }
   loginScreen(cfg);
+}
+function linkScreen(cfg, pend) {
+  const f = h("form", { on: { submit: (e) => { e.preventDefault(); run(async () => {
+    try { const r = await api("POST", "/api/admin/sso/link", fd(f)); setCsrf(r.csrf); history.replaceState({}, "", "/admin"); toast("Compte rattaché."); boot(); }
+    catch (er) { if (er.data && er.data.totp_required) { f.querySelector(".totp").classList.remove("hidden"); f.querySelector("[name=totp]").focus(); toast("Saisissez votre code à deux facteurs."); } else throw er; }
+  }); } } },
+    h("div", { class: "login-head" }, h("img", { src: "/static/logo.svg", alt: "", class: "logo" }), h("h1", {}, "Rattacher votre compte"),
+      h("p", { class: "muted" }, `Un compte local existe déjà pour ${pend.email}. Confirmez qu'il est à vous avec son mot de passe : la connexion ${pend.provider === "google" ? "Google" : "SSO"} sera ensuite reliée à ce compte.`)),
+    field("Mot de passe du compte local", inp("password", "", { type: "password", required: true, autocomplete: "current-password" })),
+    h("div", { class: "totp hidden" }, field("Code à deux facteurs", inp("totp", "", { inputMode: "numeric", autocomplete: "one-time-code", maxLength: 8 }))),
+    h("div", { class: "mt" }, h("button", { class: "primary big", type: "submit" }, "Rattacher et se connecter")),
+    h("p", { class: "muted small mt" }, h("a", { href: "/admin" }, "Annuler")));
+  mount(root, h("main", { class: "card login" }, f));
 }
 function loginScreen(cfg) {
   const err = new URLSearchParams(location.search).get("auth_error");
@@ -40,13 +66,14 @@ function loginScreen(cfg) {
     } catch (er) { if (er.data && er.data.totp_required) { f.querySelector(".totp").classList.remove("hidden"); f.querySelector("[name=totp]").focus(); toast("Saisissez votre code à deux facteurs."); } else throw er; }
   }); } } },
     h("div", { class: "login-head" }, h("img", { src: "/static/logo.svg", alt: "", class: "logo" }), h("h1", {}, setup ? "Bienvenue sur Rdvisio" : cfg.name), h("p", { class: "muted" }, setup ? "Créez le compte propriétaire. Il pourra ensuite ajouter son équipe." : "Connectez-vous pour gérer vos rendez-vous.")),
-    err ? notice({ forbidden: "Accès refusé : votre compte SSO n'appartient à aucun groupe autorisé.", state: "Session SSO expirée, réessayez.", exists: "Une adresse identique existe déjà.", disabled: "Compte désactivé." }[err] || "Échec de la connexion SSO.") : null,
+    err ? notice(AUTH_ERRORS[err] || "Échec de la connexion.", "err") : null,
     setup ? [field("Nom de l'établissement", inp("brand_name", "", { maxLength: 80, placeholder: "Cabinet Dupont" })), field("Votre nom", inp("name", "", { required: true }))] : null,
     field("E-mail", inp("email", "", { type: "email", required: true, autocomplete: "username" })),
     field("Mot de passe", inp("password", "", { type: "password", required: true, autocomplete: setup ? "new-password" : "current-password", minLength: setup ? 12 : 1 }), setup ? "12 caractères minimum, lettres et chiffres." : null),
     !setup ? h("div", { class: "totp hidden" }, field("Code à deux facteurs", inp("totp", "", { inputMode: "numeric", autocomplete: "one-time-code", maxLength: 8 }))) : null,
-    h("div", { style: "margin-top:16px" }, h("button", { class: "primary", type: "submit" }, setup ? "Créer le compte" : "Se connecter"), " ",
-      !setup && cfg.auth.oidc ? h("a", { class: "btn", href: "/auth/login" }, cfg.auth.oidc.label) : null));
+    h("div", { class: "mt" }, h("button", { class: "primary big", type: "submit" }, setup ? "Créer le compte" : "Se connecter")),
+    !setup && cfg.auth.providers.length ? h("div", { class: "or" }, h("span", {}, "ou")) : null,
+    !setup ? cfg.auth.providers.map((p) => h("a", { class: "btn big", href: p.url }, "Continuer avec " + p.label)) : null);
   mount(root, h("main", { class: "card login" }, f));
   if (!setup && !cfg.auth.local) f.querySelectorAll("input,button[type=submit]").forEach((x) => x.disabled = true);
 }
@@ -54,7 +81,7 @@ function loginScreen(cfg) {
 /* ---------- coque ---------- */
 const PAGES = [
   ["dashboard", "Tableau de bord", dashboard, false, "grid"], ["agenda", "Agenda", agendaPage, false, "calendar"], ["bookings", "Rendez-vous", bookingsPage, false, "list"], ["services", "Services", servicesPage, true, "layers"], ["resources", "Agendas et horaires", resourcesPage, true, "clock"],
-  ["settings", "Personnalisation", settingsPage, true, "sparkles"], ["email", "Courriels", emailPage, true, "mail"], ["team", "Équipe", teamPage, true, "users"], ["integrations", "Intégrations", integrationsPage, true, "plug"], ["audit", "Journal d'audit", auditPage, true, "shield"], ["account", "Mon compte", accountPage, false, "user"],
+  ["settings", "Personnalisation", settingsPage, true, "sparkles"], ["email", "Courriels", emailPage, true, "mail"], ["access", "Accès", accessPage, true, "key"], ["team", "Équipe", teamPage, true, "users"], ["integrations", "Intégrations", integrationsPage, true, "plug"], ["audit", "Journal d'audit", auditPage, true, "shield"], ["account", "Mon compte", accountPage, false, "user"],
 ];
 async function shell() {
   const page = (location.hash.slice(1) || "dashboard").split("?")[0];
@@ -318,6 +345,53 @@ async function emailPage(el) {
     h("div", { class: "card" }, h("div", { class: "bar" }, h("h2", {}, "Serveur d'envoi"), cur.source ? h("span", { class: "badge ok" }, icon("check"), cur.source === "ui" ? "Configuré ici" : "Configuré par variable d'environnement") : h("span", { class: "badge pending" }, "Non configuré")), f),
     h("div", { class: "card" }, h("h2", {}, "Tester"), test, res),
     h("div", { class: "card" }, h("h2", {}, "File d'envoi"), ob.items.length ? h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, ["Date", "Destinataire", "Objet", "Statut"].map((x) => h("th", {}, x)))), h("tbody", {}, ob.items.slice(0, 15).map((m) => h("tr", {}, h("td", {}, fmtShortDay(m.created_at) + " " + fmtTime(m.created_at)), h("td", {}, m.to_addr), h("td", {}, m.subject), h("td", {}, h("span", { class: "badge " + m.status }, m.status), m.last_error ? h("div", { class: "muted small" }, m.last_error) : null)))))) : h("div", { class: "empty" }, icon("inbox"), h("span", {}, "Aucun message pour l'instant."))));
+}
+
+/* ---------- accès : fournisseurs de connexion ---------- */
+async function accessPage(el) {
+  const v = await api("GET", "/api/admin/sso");
+  const copyRow = (label, value) => h("div", {}, h("label", {}, label), h("div", { class: "row fit mid" }, h("code", {}, value), h("button", { type: "button", class: "ghost", on: { click: () => { navigator.clipboard.writeText(value); toast("Copié."); } } }, icon("copy"), "Copier")));
+  const srcBadge = (p) => !p.source ? h("span", { class: "badge pending" }, "Non configuré") : p.enabled ? h("span", { class: "badge ok" }, p.source === "env" ? "Actif (variables d'environnement)" : "Actif") : h("span", { class: "badge" }, "Désactivé");
+  const results = {};
+  const testBox = (id) => (results[id] = h("div", {}));
+  const runTest = (id) => run(async () => {
+    mount(results[id], h("p", { class: "muted" }, "Vérification…"));
+    const r = await api("POST", `/api/admin/sso/${id}/test`, {});
+    mount(results[id], h("ul", { class: "checks" }, r.checks.map((x) => h("li", { class: x.ok ? "ok" : "ko" }, h("b", {}, (x.ok ? "✓ " : "✗ ") + x.label), x.detail ? h("div", { class: "muted small" }, x.detail) : null))), h("p", { class: "muted small" }, r.note));
+  });
+  const roleOpts = [["none", "Aucun accès (un administrateur ouvre chaque compte)"], ["staff", "Équipe"]];
+
+  const fo = h("form", { on: { submit: (e) => e.preventDefault() } },
+    h("div", { class: "row" }, field("Libellé du bouton", inp("label", v.oidc.label, { placeholder: "Connexion SSO", maxLength: 40 })), field("URL de l'émetteur (issuer)", inp("issuer", v.oidc.issuer, { placeholder: "https://auth.example.org/application/o/rdv/" }), "Authentik, Keycloak, Entra, Zitadel… tout fournisseur OpenID Connect.")),
+    h("div", { class: "row" }, field("Identifiant client", inp("client_id", v.oidc.client_id, { autocomplete: "off" })), field("Secret client", inp("client_secret", "", { type: "password", autocomplete: "new-password", placeholder: v.oidc.has_secret ? "•••••••• (inchangé)" : "" }), "Chiffré dans la base, jamais réaffiché.")),
+    h("div", { class: "row" }, field("Groupe administrateurs", inp("admin_group", v.oidc.admin_group)), field("Groupe équipe", inp("staff_group", v.oidc.staff_group)), field("Claim des groupes", inp("groups_claim", v.oidc.groups_claim))),
+    h("div", { class: "row" }, field("Rôle sans groupe", sel("default_role", roleOpts, v.oidc.default_role), "Appliqué à toute personne reconnue par le fournisseur mais absente des groupes."), field("Scopes", inp("scopes", v.oidc.scopes))),
+    chk("enabled", v.oidc.enabled, "Activer ce fournisseur"));
+  const fg = h("form", { on: { submit: (e) => e.preventDefault() } },
+    h("div", { class: "row" }, field("Identifiant client", inp("client_id", v.google.client_id, { autocomplete: "off", placeholder: "123…apps.googleusercontent.com" })), field("Secret client", inp("client_secret", "", { type: "password", autocomplete: "new-password", placeholder: v.google.has_secret ? "•••••••• (inchangé)" : "" }), "Chiffré dans la base, jamais réaffiché.")),
+    h("div", { class: "row" }, field("Domaines autorisés", inp("domains", v.google.domains.join(", "), { placeholder: "gmail.com, mon-entreprise.fr" }), "Séparés par des virgules. Adresse Gmail ou domaine Google Workspace."), field("Rôle des comptes autorisés", sel("default_role", roleOpts, v.google.default_role), "Google ne donne jamais le rôle administrateur : promouvez ensuite le compte dans Équipe.")),
+    chk("enabled", v.google.enabled, "Activer la connexion Google"));
+  const collect = (f) => { const d = fd(f); d.enabled = f.enabled.checked; return d; };
+  const saveBtn = (build, after) => h("button", { class: "primary", on: { click: () => run(async () => { await api("PUT", "/api/admin/sso", build()); toast("Enregistré."); accessPage(el); }) } }, icon("check"), "Enregistrer");
+  const gen = h("form", { on: { submit: (e) => e.preventDefault() } },
+    chk("allow_unverified_email", v.allow_unverified_email, "Accepter les adresses e-mail non vérifiées par le fournisseur"),
+    h("p", { class: "muted small" }, "À activer seulement si votre fournisseur de confiance ne marque pas les adresses comme vérifiées (cas fréquent d'Authentik). Ne s'applique jamais à Google."),
+    chk("require_provider_mfa", v.require_provider_mfa, "Exiger que le fournisseur ait imposé une double authentification"),
+    h("p", { class: "muted small" }, "Refuse la connexion si le fournisseur ne signale pas de seconde étape (claim « amr »). Vérifiez que votre fournisseur l'envoie avant d'activer, sinon plus personne n'entrera par ce biais. Ne s'applique qu'au fournisseur OpenID Connect."),
+    h("div", { class: "row fit", style: "margin-top:12px" }, h("button", { class: "primary", on: { click: () => run(async () => { await api("PUT", "/api/admin/sso", { allow_unverified_email: gen.allow_unverified_email.checked, require_provider_mfa: gen.require_provider_mfa.checked }); toast("Enregistré."); accessPage(el); }) } }, icon("check"), "Enregistrer")));
+  const del = (id, lab) => (id === "oidc" ? v.oidc : v.google).source === "ui" ? h("button", { on: { click: () => { if (confirm(`Retirer la configuration ${lab} ?`)) run(async () => { await api("DELETE", `/api/admin/sso/${id}`); accessPage(el); }); } } }, "Retirer") : null;
+
+  mount(el, pageHead("Accès", "Comment les membres de l'équipe se connectent à l'administration."),
+    h("div", { class: "notice ok" }, "Le compte local (e-mail et mot de passe) reste toujours disponible. Les clients qui réservent n'ont pas de compte."),
+    h("div", { class: "card" }, h("div", { class: "bar" }, h("h2", {}, "OpenID Connect"), srcBadge(v.oidc)), 
+      v.oidc.source === "env" ? h("p", { class: "muted small" }, "Cette configuration vient des variables d'environnement. Enregistrer ici la remplace ; « Retirer » la restaure.") : null,
+      copyRow("Adresse de retour à déclarer chez le fournisseur", v.redirect_uris.oidc), fo,
+      h("div", { class: "row fit", style: "margin-top:16px" }, saveBtn(() => ({ oidc: collect(fo) })), h("button", { on: { click: () => runTest("oidc") } }, "Tester la configuration"), del("oidc", "OpenID Connect")), testBox("oidc")),
+    h("div", { class: "card" }, h("div", { class: "bar" }, h("h2", {}, "Google"), srcBadge(v.google)),
+      h("p", { class: "muted small" }, "Créez un identifiant OAuth « Application Web » dans la console Google Cloud (API et services → Identifiants), puis déclarez l'adresse de retour ci-dessous."),
+      copyRow("Adresse de retour à déclarer dans Google Cloud", v.redirect_uris.google), fg,
+      h("div", { class: "row fit", style: "margin-top:16px" }, saveBtn(() => ({ google: collect(fg) })), h("button", { on: { click: () => runTest("google") } }, "Tester la configuration"), del("google", "Google")), testBox("google")),
+    h("div", { class: "card" }, h("h2", {}, "Règles communes"), gen));
 }
 
 /* ---------- équipe ---------- */

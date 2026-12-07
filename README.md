@@ -33,11 +33,22 @@ rdv.example.org {
 | E-mails | confirmation avec .ics, annulation, déplacement, rappels (par défaut J-1 et H-2), copie au professionnel ; **serveur SMTP configurable dans l'interface** (Gmail avec mot de passe d'application, Resend, Brevo, OVH…), mot de passe chiffré, bouton de test |
 | Personnalisation | nom, couleur, logo, accroche, textes, vocabulaire (client → patient…), pied de page, mentions légales, modèles métier |
 | Intégration | page embarquable (`?embed=1`, `EMBED_ORIGINS`), flux iCalendar, API REST, webhooks signés, serveur MCP |
-| Équipe | rôles propriétaire / administrateur / équipe, double authentification TOTP (QR code, codes de secours), SSO OpenID Connect |
+| Équipe | rôles propriétaire / administrateur / équipe, double authentification TOTP (QR code, codes de secours), connexion OpenID Connect et Google réglée dans l'interface |
 | Interface | agenda hebdomadaire (clic pour créer), tableau de bord, calendrier mensuel côté client, thème clair/sombre automatique, police Inter embarquée (aucune ressource externe) |
 | Exploitation | journal d'audit (CSV, JSON, SIEM, sortie standard), conservation configurable, sauvegarde quotidienne chiffrée, export CSV |
 
 Hors périmètre de cette version : paiement en ligne (le prix est affiché seulement), SMS, traduction anglaise, synchronisation bidirectionnelle avec Google/Outlook (lecture seule via le flux iCal), multi-établissements, application mobile native.
+
+## Connexion par SSO ou Google
+
+Tout se règle dans **Administration → Accès**, sans toucher au `.env`.
+
+1. **OpenID Connect** (Authentik, Keycloak, Entra, Zitadel…) : déclarez chez le fournisseur l'adresse de retour affichée (`PUBLIC_URL/auth/callback`), puis saisissez l'URL de l'émetteur, l'identifiant et le secret. Les groupes administrateurs et équipe fixent le rôle ; sans groupe, le rôle par défaut s'applique (« aucun » = refus).
+2. **Google** : dans la console Google Cloud, créez un identifiant OAuth « Application Web » avec l'adresse de retour `PUBLIC_URL/auth/google/callback`, puis saisissez-le avec les domaines autorisés (ex. `gmail.com`).
+3. **Tester la configuration** vérifie la découverte OpenID et les points de terminaison ; le secret n'est validé que par une vraie connexion (fenêtre privée).
+4. Réglages communs : accepter les adresses e-mail non vérifiées par le fournisseur (utile avec Authentik), exiger la double authentification du fournisseur.
+
+Le compte local reste toujours utilisable pour dépanner.
 
 ## Configuration
 
@@ -49,7 +60,7 @@ Tout se règle par variables d'environnement (`.env`) ; voir `.env.example`. Les
 | `TRUST_PROXY` | nombre de relais devant l'appli (reverse proxy seul : 1 ; CDN puis reverse proxy : 2) (sinon toutes les IP vues sont celles du proxy et les limites s'appliquent à tout le monde) |
 | `SMTP_URL`, `SMTP_FROM` | envoi d'e-mails (alternative à la page **Courriels** de l'interface, qui prend le pas si elle est renseignée) ; sans SMTP les messages restent en file avec le statut `skipped` et repartent une fois le serveur configuré |
 | `BACKUP_KEY` | phrase de chiffrement des sauvegardes (conservez-la ailleurs) |
-| `OIDC_*` | SSO OpenID Connect (code + PKCE) ; rôles déduits des groupes |
+| `OIDC_*` | amorçage facultatif du SSO ; la configuration se fait ensuite dans **Accès** (le secret y est chiffré en base) |
 | `MCP_ENABLED`, `WEBHOOKS_ENABLED`, `ALLOW_PRIVATE_WEBHOOKS` | interrupteurs d'intégration |
 | `AUDIT_STDOUT`, `SIEM_URL`, `SIEM_SECRET`, `AUDIT_RETENTION_DAYS`, `IP_RETENTION_DAYS` | journalisation et conservation |
 | `EMBED_ORIGINS` | sites autorisés à intégrer `/book` dans un iframe |
@@ -65,7 +76,7 @@ Le modèle de menace complet est dans [SECURITY.md](SECURITY.md). Points saillan
 - page de réservation : champ piège, ticket signé HMAC à usage unique avec délai minimal, quotas par IP, par service et par adresse e-mail ;
 - jetons d'API hachés (SHA-256), affichés une seule fois, avec portées `read` / `write` / `admin`, expiration et restriction à des services ; création de jetons, d'utilisateurs : session web uniquement ;
 - webhooks signés `HMAC-SHA256` sur `timestamp.corps`, cibles privées refusées (SSRF), pas de redirection suivie ;
-- SSO rattaché au `sub` du fournisseur, jamais à l'adresse e-mail ;
+- SSO rattaché à « fournisseur:sub », jamais à l'adresse e-mail : une personne qui a déjà un compte local le rattache explicitement avec son mot de passe (et sa 2FA) ; Google ne donne jamais le rôle administrateur ;
 - conteneur non root, système de fichiers en lecture seule, capacités retirées, aucune dépendance tierce.
 
 ## Serveur MCP
@@ -94,7 +105,7 @@ Webhooks : `booking.created`, `booking.cancelled`, `booking.moved`, `booking.sta
 
 ```bash
 node --version      # 22.13 ou plus (node:sqlite)
-npm test            # 30 tests : moteur de créneaux, fuseaux, auth, TOTP, MCP, webhooks, sauvegarde
+npm test            # 34 tests : moteur de créneaux, fuseaux, auth, TOTP, MCP, webhooks, sauvegarde
 DATA_DIR=./data PORT=3000 node src/server.js
 ```
 

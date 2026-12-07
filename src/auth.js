@@ -124,10 +124,10 @@ function make(app) {
     audit.log({ actorType: "user", actorId: u.id, label: u.email, ip: "" }, "auth.recovery_code_used", { type: "user", id: u.id }, { remaining: list.length });
     return true;
   }
-  function login(c, { email, password, totp }) {
+  /** Vérifie e-mail + mot de passe (+ TOTP) sans ouvrir de session ; sert à la connexion et au rattachement SSO. */
+  function checkLocal(c, { email, password, totp }) {
     email = U.clean(email, 254).toLowerCase();
     throttle(c.ip, email);
-    if (!cfg.localAuth) throw new U.HttpError(403, "Connexion locale désactivée.");
     const u = db.prepare("SELECT * FROM users WHERE email=?").get(email);
     const ok = u && u.active && u.pw_hash && U.verifyPassword(String(password || ""), u.pw_hash);
     if (!ok) { if (!u) crypto.scryptSync("x", "y", 64); failed(c.ip, email); audit.log({ actorType: "public", ip: c.ip, label: email }, "auth.login_failed", {}, { reason: "credentials" }); throw new U.HttpError(401, "Identifiants incorrects."); }
@@ -137,85 +137,16 @@ function make(app) {
       if (!U.totpVerify(secret, totp) && !useRecovery(u, totp)) { failed(c.ip, email); audit.log({ actorType: "public", ip: c.ip, label: email }, "auth.login_failed", {}, { reason: "totp" }); throw new U.HttpError(401, "Code à deux facteurs incorrect."); }
     }
     attempts.clear("login:u:" + email);
+    return u;
+  }
+  function login(c, body) {
+    if (!cfg.localAuth) throw new U.HttpError(403, "Connexion locale désactivée.");
+    const u = checkLocal(c, body);
     const csrf = createSession(c, u);
     audit.log({ actorType: "user", actorId: u.id, label: u.email, ip: c.ip }, "auth.login", { type: "user", id: u.id }, { method: "local" });
     return { user: pubUser(u), csrf };
   }
 
-  /* --- OIDC (code + PKCE, sans dépendance) --- */
-  let disco = null;
-  async function discovery() {
-    if (disco && disco.exp > Date.now()) return disco.doc;
-    const r = await fetch(cfg.oidc.issuer + "/.well-known/openid-configuration", { signal: AbortSignal.timeout(8000) });
-    if (!r.ok) throw new Error("discovery " + r.status);
-    const doc = await r.json();
-    if (doc.issuer.replace(/\/+$/, "") !== cfg.oidc.issuer) throw new Error("issuer inattendu");
-    disco = { doc, exp: Date.now() + 3600000 };
-    return doc;
-  }
-  const signState = (o) => { const p = U.b64u(JSON.stringify(o)); return p + "." + U.hmac(cfg.secret, "oidc:" + p); };
-  function readState(v) {
-    const [p, sig] = String(v || "").split(".");
-    if (!p || !sig || !U.safeEqual(sig, U.hmac(cfg.secret, "oidc:" + p))) return null;
-    const o = JSON.parse(Buffer.from(p, "base64url").toString());
-    return o.exp > Date.now() ? o : null;
-  }
-  async function oidcStart(c) {
-    if (!cfg.oidc) throw new U.HttpError(404, "SSO non configuré.");
-    const d = await discovery();
-    const verifier = U.rand(48), state = U.rand(16), nonce = U.rand(16);
-    const challenge = crypto.createHash("sha256").update(verifier).digest("base64url");
-    const u = new URL(d.authorization_endpoint);
-    u.search = new URLSearchParams({ response_type: "code", client_id: cfg.oidc.clientId, redirect_uri: cfg.publicUrl + "/auth/callback", scope: cfg.oidc.scopes, state, nonce, code_challenge: challenge, code_challenge_method: "S256" }).toString();
-    c.setHeaders["set-cookie"] = `rdv_oidc=${signState({ state, nonce, verifier, exp: Date.now() + 600000 })}; Path=/auth; HttpOnly; SameSite=Lax; Max-Age=600${cfg.https ? "; Secure" : ""}`;
-    c.redirect(u.toString());
-  }
-  async function oidcCallback(c) {
-    if (!cfg.oidc) throw new U.HttpError(404, "SSO non configuré.");
-    const st = readState(c.cookies.rdv_oidc);
-    const fail = (why) => { audit.log({ actorType: "public", ip: c.ip }, "auth.login_failed", {}, { reason: "oidc_" + why }); c.setHeaders["set-cookie"] = "rdv_oidc=; Path=/auth; Max-Age=0"; return c.redirect("/admin?auth_error=" + why); };
-    if (!st || !c.query.code || !U.safeEqual(c.query.state || "", st.state)) return fail("state");
-    try {
-      const d = await discovery();
-      const tr = await fetch(d.token_endpoint, { method: "POST", signal: AbortSignal.timeout(10000), headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
-        body: new URLSearchParams({ grant_type: "authorization_code", code: c.query.code, redirect_uri: cfg.publicUrl + "/auth/callback", client_id: cfg.oidc.clientId, client_secret: cfg.oidc.clientSecret, code_verifier: st.verifier }) });
-      if (!tr.ok) return fail("token");
-      const tok = await tr.json();
-      // L'id_token vient directement du point de terminaison par TLS (OIDC Core §3.1.3.7) : on contrôle iss/aud/nonce/exp sans valider la signature.
-      const claims = JSON.parse(Buffer.from(String(tok.id_token).split(".")[1], "base64url").toString());
-      const aud = [].concat(claims.aud);
-      if (claims.iss.replace(/\/+$/, "") !== cfg.oidc.issuer || !aud.includes(cfg.oidc.clientId) || claims.nonce !== st.nonce || claims.exp * 1000 < Date.now()) return fail("claims");
-      let info = claims;
-      if (d.userinfo_endpoint && tok.access_token) {
-        const ur = await fetch(d.userinfo_endpoint, { headers: { authorization: "Bearer " + tok.access_token }, signal: AbortSignal.timeout(8000) });
-        if (ur.ok) { const ui = await ur.json(); if (ui.sub === claims.sub) info = { ...claims, ...ui }; }
-      }
-      const groups = [].concat(info[cfg.oidc.groupsClaim] || []);
-      let role = cfg.oidc.defaultRole;
-      if (cfg.oidc.adminGroup && groups.includes(cfg.oidc.adminGroup)) role = "admin";
-      else if (cfg.oidc.staffGroup && groups.includes(cfg.oidc.staffGroup)) role = "staff";
-      if (!["admin", "staff"].includes(role)) return fail("forbidden");
-      if (info.email_verified === false) return fail("email");
-      // rattachement par `sub` uniquement, jamais par e-mail
-      let u = db.prepare("SELECT * FROM users WHERE oidc_sub=?").get(String(claims.sub));
-      if (!u) {
-        const email = U.clean(info.email || `${claims.sub}@sso.invalid`, 254).toLowerCase();
-        if (db.prepare("SELECT 1 FROM users WHERE email=?").get(email)) return fail("exists");
-        const r = db.prepare("INSERT INTO users(email,name,role,oidc_sub,created_at) VALUES(?,?,?,?,?)").run(email, U.clean(info.name || email, 120), role, String(claims.sub), Date.now());
-        u = userById.get(num(r.lastInsertRowid));
-        audit.log({ actorType: "system" }, "user.created", { type: "user", id: u.id }, { via: "oidc", role });
-      } else {
-        if (!u.active) return fail("disabled");
-        if (u.role !== "owner" && u.role !== role) db.prepare("UPDATE users SET role=? WHERE id=?").run(role, u.id);
-        u = userById.get(u.id);
-      }
-      createSession(c, u);
-      audit.log({ actorType: "user", actorId: u.id, label: u.email, ip: c.ip }, "auth.login", { type: "user", id: u.id }, { method: "oidc" });
-      c.setHeaders["set-cookie"] = [c.setHeaders["set-cookie"], "rdv_oidc=; Path=/auth; Max-Age=0"];
-      c.redirect("/admin");
-    } catch (e) { process.stderr.write(JSON.stringify({ type: "oidc_error", error: String(e.message) }) + "\n"); return fail("error"); }
-  }
-
-  return { newRecoveryCodes, resolve, need, can, actor, login, createSession, destroySession, pubUser, allowedServices, oidcStart, oidcCallback, cookieName, SCOPES, userById, sameOrigin };
+  return { newRecoveryCodes, resolve, need, can, actor, login, checkLocal, createSession, destroySession, pubUser, allowedServices, cookieName, SCOPES, userById, sameOrigin };
 }
 module.exports = { make, SCOPES, ROLE_PERMS };
