@@ -15,7 +15,10 @@ jobs:
     env:
       GIT_DEFAULT_HASH: sha256
     steps:
-      - uses: actions/checkout@v4
+      - name: Récupération du code (dépôt SHA-256 : actions/checkout ne le gère pas)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" .
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
       - name: Étiquette = version de package.json
