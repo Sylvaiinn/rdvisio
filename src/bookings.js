@@ -32,7 +32,7 @@ function make(app) {
     return {
       id: b.id, ref: b.ref, status: b.status, start: b.start_ts, end: b.end_ts, name: b.name, email: b.email, phone: b.phone,
       notes: b.notes, answers: JSON.parse(b.answers || "{}"), resource_id: b.resource_id, resource_ids: ridsOf(b), seats, total_cents: s ? s.price_cents * seats : 0, visio_url: b.visio_url, source: b.source,
-      lang: b.lang || null, client_tz: b.client_tz || null, created_at: b.created_at, updated_at: b.updated_at, sequence: b.seq || 0, cancel_reason: b.cancel_reason,
+      sms_consent: !!b.sms_consent, lang: b.lang || null, client_tz: b.client_tz || null, created_at: b.created_at, updated_at: b.updated_at, sequence: b.seq || 0, cancel_reason: b.cancel_reason,
       service: s ? { id: s.id, slug: s.slug, name: s.name, duration_min: s.duration_min, location: s.location, location_detail: s.location_detail, price_cents: s.price_cents, currency: s.currency, max_seats: s.max_seats || 1, cancel_limit_hours: P.cancelLimitHours(s, settings) } : null,
       ...extra,
     };
@@ -52,6 +52,9 @@ function make(app) {
     const phone = U.clean(input.phone || "", 30);
     if (service.require_phone && !opts.force && phone.length < 6) throw new U.HttpError(400, "err.phone_required");
     const notes = U.clean(input.notes || "", 2000);
+    // consentement « message court » : enregistré seulement si la fonction est active ET le numéro est utilisable (sinon refus net)
+    const smsConsent = input.smsConsent === true && settings.get("sms_enabled");
+    if (smsConsent && !app.sms.normalizePhone(phone)) throw new U.HttpError(400, "err.sms_phone");
     const answers = {};
     const qs = JSON.parse(service.questions || "[]");
     for (const q of qs) {
@@ -74,10 +77,10 @@ function make(app) {
       const token = U.rand(24);
       const end = start + service.duration_min * MIN;
       const now = Date.now();
-      const r = db.prepare(`INSERT INTO bookings(ref,service_id,resource_id,start_ts,end_ts,block_start,block_end,status,name,email,phone,notes,answers,token_hash,visio_url,source,created_at,updated_at,ip,lang,client_tz,seats)
-        VALUES(?,?,?,?,?,?,?,'confirmed',?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+      const r = db.prepare(`INSERT INTO bookings(ref,service_id,resource_id,start_ts,end_ts,block_start,block_end,status,name,email,phone,notes,answers,token_hash,visio_url,source,created_at,updated_at,ip,lang,client_tz,seats,sms_consent)
+        VALUES(?,?,?,?,?,?,?,'confirmed',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
         ref, service.id, hit.resource_id, start, end, start - service.buffer_before * MIN, end + service.buffer_after * MIN,
-        name, email, phone, notes, JSON.stringify(answers), U.sha256(token), visioFor(service, ref), opts.source || "public", now, now, ctx && ctx.ip || null, lang, clientTz, seats);
+        name, email, phone, notes, JSON.stringify(answers), U.sha256(token), visioFor(service, ref), opts.source || "public", now, now, ctx && ctx.ip || null, lang, clientTz, seats, smsConsent ? 1 : 0);
       const id = num(r.lastInsertRowid);
       setRids(id, hit.resource_ids || [hit.resource_id]);
       return { id, token };

@@ -57,7 +57,7 @@ function register(app, router) {
     const services = db.prepare("SELECT * FROM services WHERE active=1 ORDER BY position,id").all().map(svcPublic);
     c.json(200, {
       lang: c.lang, langs: I.langs(), name: brandName(), tagline: app.L.text("tagline", c.lang), logo_url: s.logo_url, color: s.brand_color, tz: s.tz, locale: s.locale, vocab: app.L.vocab(c.lang), footer: s.footer, legal_url: s.legal_url,
-      enabled: s.public_enabled, email: !!app.mail.smtpConfig(), powered_by: s.show_powered_by, waitlist: s.waitlist_enabled, services, ticket: ticket(),
+      enabled: s.public_enabled, email: !!app.mail.smtpConfig(), powered_by: s.show_powered_by, sms: !!s.sms_enabled, waitlist: s.waitlist_enabled, services, ticket: ticket(),
       needs_setup: num(db.prepare("SELECT COUNT(*) c FROM users").get().c) === 0,
       auth: { local: cfg.localAuth, providers: app.sso.publicProviders() },
     });
@@ -90,7 +90,7 @@ function register(app, router) {
     if (!limiter.hit("book:svc:" + s.id, 100, 3600000)) throw new U.HttpError(429, "err.service_busy");
     let holdId;
     if (b.offer) holdId = app.waitlist.holdFor(String(b.offer)).id; // 410 si l'offre a expiré
-    const r = bookings.create({ actorType: "public", ip: c.ip, label: String(b.email || "").toLowerCase() }, { service: s, start: b.start, name: b.name, email: b.email, phone: b.phone, notes: b.notes, answers: b.answers, seats: b.seats, lang: I.normalize(b.lang) || c.lang, clientTz: b.client_tz }, { source: "public", holdId });
+    const r = bookings.create({ actorType: "public", ip: c.ip, label: String(b.email || "").toLowerCase() }, { service: s, start: b.start, name: b.name, email: b.email, phone: b.phone, notes: b.notes, answers: b.answers, seats: b.seats, lang: I.normalize(b.lang) || c.lang, clientTz: b.client_tz, smsConsent: b.sms_consent === true }, { source: "public", holdId });
     c.json(201, { ref: r.booking.ref, token: r.token, manage_url: `${cfg.publicUrl}/booking/${r.token}`, booking: pubBooking(r.booking), message: app.L.text("confirm_text", r.booking.lang) });
   });
 

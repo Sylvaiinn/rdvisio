@@ -11,7 +11,7 @@ const TOKENS = ["client_name", "service", "date", "time", "date_time", "duration
   "footer", "client_time", "client_tz", "timezone"];
 const TOKEN_SET = new Set(TOKENS);
 const SUBJECT_FORBIDDEN = new Set(["details", "manage_url", "cancel_url", "move_url", "calendar_url", "visio_url"]);
-const LIMITS = { subject: 200, body: 5000 };
+const LIMITS = { subject: 200, body: 5000, sms: 320 };
 const TOKEN_RE = /\{\{\s*([^{}\s]*)\s*\}\}/g;
 
 /** Découpe un modèle en [{text}|{token}]. Tout `{{` ou `}}` qui ne forme pas un jeton complet est une erreur. */

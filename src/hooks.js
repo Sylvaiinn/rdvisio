@@ -37,10 +37,13 @@ function make(app) {
   async function post(url, secret, body, event, allowPrivate) {
     await guard(url, allowPrivate);
     const ts = Math.floor(Date.now() / 1000);
+    // secret vide (canal « message court » sans signature) : pas d'en-tête de signature
     const r = await fetch(url, { method: "POST", redirect: "manual", signal: AbortSignal.timeout(10000),
-      headers: { "content-type": "application/json", "user-agent": "rdv-webhook/1", "x-rdv-event": event, "x-rdv-timestamp": String(ts), "x-rdv-signature": sign(secret, ts, body) }, body });
+      headers: { "content-type": "application/json", "user-agent": "rdv-webhook/1", "x-rdv-event": event, "x-rdv-timestamp": String(ts), ...(secret ? { "x-rdv-signature": sign(secret, ts, body) } : {}) }, body });
     return r.status;
   }
+  /** Reprises : 5 essais au plus, espacés de n² × 30 s (partagé avec le canal « message court »). */
+  const MAX_ATTEMPTS = 5, retryAt = (attempts) => Date.now() + attempts * attempts * 30000;
   async function deliver() {
     if (!cfg.webhooks) return 0;
     const rows = db.prepare("SELECT d.*, w.url, w.secret FROM webhook_deliveries d JOIN webhooks w ON w.id=d.webhook_id WHERE d.status='pending' AND d.next_at <= ? ORDER BY d.id LIMIT 20").all(Date.now());
@@ -50,7 +53,7 @@ function make(app) {
       const ok = code && code >= 200 && code < 300;
       const attempts = d.attempts + 1;
       db.prepare("UPDATE webhook_deliveries SET attempts=?, http_code=?, error=?, status=?, next_at=? WHERE id=?")
-        .run(attempts, code, err || (ok ? null : `HTTP ${code}`), ok ? "ok" : attempts >= 5 ? "failed" : "pending", Date.now() + attempts * attempts * 30000, d.id);
+        .run(attempts, code, err || (ok ? null : `HTTP ${code}`), ok ? "ok" : attempts >= MAX_ATTEMPTS ? "failed" : "pending", retryAt(attempts), d.id);
       db.prepare("UPDATE webhooks SET failures = CASE WHEN ? THEN 0 ELSE failures+1 END WHERE id=?").run(ok ? 1 : 0, d.id);
     }
     return rows.length;
@@ -61,6 +64,6 @@ function make(app) {
     try { await post(cfg.siem.url, cfg.siem.secret || "x", body, "audit", true); } catch (e) { process.stderr.write(JSON.stringify({ type: "siem_error", error: String(e.message) }) + "\n"); }
   }
   function purge() { db.prepare("DELETE FROM webhook_deliveries WHERE created_at < ?").run(Date.now() - 14 * 864e5); }
-  return { emit, deliver, siem, purge, guard, sign, pending: () => num(db.prepare("SELECT COUNT(*) c FROM webhook_deliveries WHERE status='pending'").get().c) };
+  return { emit, deliver, siem, purge, guard, sign, post, MAX_ATTEMPTS, retryAt, pending: () => num(db.prepare("SELECT COUNT(*) c FROM webhook_deliveries WHERE status='pending'").get().c) };
 }
 module.exports = { make, privateIp, guard };

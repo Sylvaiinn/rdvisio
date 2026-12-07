@@ -124,6 +124,7 @@ function make(app) {
 
   function bookingConfirmation(b, token) {
     send(b.email, compose("confirmation", b, { token }), "confirmation", { ics: ics(b) });
+    app.sms.notify("confirmation", b, { token });
     const n = settings.get("notify_email");
     if (n) {
       const lang = L.defLang(), v = L.vocab(lang);
@@ -133,6 +134,7 @@ function make(app) {
   function bookingCancelled(b, byClient) {
     const lang = langOf(b), reason = b.cancel_reason || "";
     send(b.email, compose("cancellation", b, { extra: reason ? { reason, reason_line: I.t(lang, "mail.reason_line", { reason }) } : {} }), "cancellation", { ics: ics(b, "CANCEL") });
+    app.sms.notify("cancellation", b);
     const n = settings.get("notify_email");
     if (n && byClient) { const dl = L.defLang(), v = L.vocab(dl); send(n, plain(dl, I.t(dl, "mail.staff_cancel.subject", { name: b.name }), [I.t(dl, "mail.staff_cancel.body", { name: b.name, appointment: v.appointment, date_time: when(dl, b.start) })]), "notification"); }
   }
@@ -141,7 +143,7 @@ function make(app) {
     const lang = langOf(b);
     send(b.email, compose("closure", b, { extra: label ? { closure_info: I.t(lang, "mail.closure_info", { label }) } : {} }), "closure");
   }
-  function bookingMoved(b, token) { send(b.email, compose("moved", b, { token }), "moved", { ics: ics(b) }); }
+  function bookingMoved(b, token) { send(b.email, compose("moved", b, { token }), "moved", { ics: ics(b) }); app.sms.notify("moved", b, { token }); }
   /** Courriels de liste d'attente (modèle HTML via plain()) : chacun porte le lien de désinscription. kind = joined | offered | expired. */
   function waitlistMail(w, service, kind, x = {}) {
     const lang = L.pick(w.lang), tz = settings.get("tz");
@@ -179,6 +181,7 @@ function make(app) {
         if (hours.some((x) => x < h && raw.start_ts <= now + x * 3600000)) continue;
         const b = app.bookings.view(raw);
         send(b.email, compose("reminder", b), "reminder");
+        app.sms.notify("reminder", b);
       }
     }
   }

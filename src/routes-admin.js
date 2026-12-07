@@ -422,8 +422,10 @@ function register(app, router) {
     const b = c.body || {}; const keys = Object.keys(b);
     for (const k of keys) { if (k === "ical_token") throw new U.HttpError(400, "Réglage inconnu."); }
     if (keys.includes("busy_allow_private") && c.token) throw new U.HttpError(403, "Réservé à la session web.");
+    const smsBefore = settings.get("sms_enabled");
     tx(db, () => { for (const k of keys) settings.set(k, b[k]); });
     audit.log(ctx, "settings.updated", { type: "settings" }, { keys });
+    if (keys.includes("sms_enabled") && settings.get("sms_enabled") !== smsBefore) audit.log(ctx, "sms.enabled", { type: "settings" }, { enabled: settings.get("sms_enabled") });
     c.json(200, { settings: settings.all() });
   });
   router.post("/api/admin/settings/ical", (c) => {
@@ -575,7 +577,7 @@ function register(app, router) {
     const csv = [head.join(",")].concat(rows.map((r) => [r.id, new Date(r.ts).toISOString(), r.actor_type, r.actor_id, r.actor_label, r.action, r.target_type, r.target_id, r.ip, r.via_token, JSON.stringify(r.detail)].map(U.csvCell).join(","))).join("\n");
     c.text(200, csv, "text/csv; charset=utf-8", { "content-disposition": 'attachment; filename="audit.csv"' });
   });
-  router.get("/api/admin/retention", (c) => { A(c, "audit:read"); c.json(200, { audit_days: cfg.auditRetentionDays, ip_days: cfg.ipRetentionDays, outbox_days: 30, webhook_deliveries_days: 14, rgpd: { purge_days: settings.get("rgpd_purge_days"), anonymize: settings.get("rgpd_anonymize"), ip_days: settings.get("rgpd_ip_days"), waitlist_days: settings.get("rgpd_waitlist_days") }, sessions: "à l'expiration" }); });
+  router.get("/api/admin/retention", (c) => { A(c, "audit:read"); c.json(200, { audit_days: cfg.auditRetentionDays, ip_days: cfg.ipRetentionDays, outbox_days: 30, webhook_deliveries_days: 14, sms_queue_days: 14, rgpd: { purge_days: settings.get("rgpd_purge_days"), anonymize: settings.get("rgpd_anonymize"), ip_days: settings.get("rgpd_ip_days"), waitlist_days: settings.get("rgpd_waitlist_days") }, sessions: "à l'expiration" }); });
   /* ---------- RGPD : recherche, export, effacement d'une personne ---------- */
   const rgpdGuard = (c, perm, max) => {
     const ctx = A(c, perm);
@@ -705,6 +707,58 @@ function register(app, router) {
       await require("./smtp").send(sc, { to, subject: "[TEST] " + m.subject, body: m.text, html: m.html });
       audit.log(ctx, "email.test", {}, { to, type: b.type, lang: b.lang, ok: true }); c.json(200, { ok: true, to });
     } catch (e) { audit.log(ctx, "email.test", {}, { to, ok: false }); c.json(200, { ok: false, error: String(e.message).slice(0, 300) }); }
+  });
+  /* ---------- messages courts (webhook sortant générique) ---------- */
+  const smsCheckType = (t) => { if (!app.sms.TYPES.includes(t)) throw new U.HttpError(400, "err.tpl_type"); return t; };
+  router.get("/api/admin/sms", (c) => {
+    A(c, "config:write");
+    const langs = I.langs(), store = settings.raw("sms_templates") || {}, defaults = {}, templates = {};
+    for (const t of app.sms.TYPES) { defaults[t] = {}; templates[t] = {}; for (const { code } of langs) {
+      defaults[t][code] = I.t(code, "sms.tpl." + t);
+      const ov = (store[t] || {})[code];
+      templates[t][code] = { text: ov || "", custom: !!ov };
+    } }
+    c.json(200, { enabled: !!settings.get("sms_enabled"), ...app.sms.view(), max_len: app.sms.MAX_LEN, langs, default_lang: app.L.defLang(),
+      types: app.sms.TYPES.map((id) => ({ id, labels: Object.fromEntries(langs.map((l) => [l.code, I.t(l.code, "mail.type." + id)])) })), tokens: E.TOKENS, templates, defaults, queue: app.sms.queue() });
+  });
+  router.put("/api/admin/sms/config", async (c) => {
+    const ctx = A(c, "config:write"); sessionOnly(c); const b = c.body || {};
+    const before = app.sms.view();
+    const r = await app.sms.setConfig({ url: b.url, secret: b.secret, clearSecret: b.clear_secret === true });
+    // jamais le secret ni l'URL complète (le chemin peut en porter un) : origine et état seulement
+    audit.log(ctx, "sms.config", { type: "settings" }, { url_origin: r.url ? new URL(r.url).origin : "", url_changed: r.url !== before.url, secret: b.clear_secret === true ? "cleared" : b.secret ? "set" : "unchanged" });
+    c.json(200, r);
+  });
+  router.put("/api/admin/sms/template", (c) => {
+    const ctx = A(c, "config:write"); const b = c.body || {};
+    const type = smsCheckType(b.type), lang = checkLang(b.lang);
+    const store = settings.raw("sms_templates") || {}; store[type] = store[type] || {};
+    const text = b.reset ? "" : app.sms.normalizeText(b.text || "");
+    if (text) store[type][lang] = text; else delete store[type][lang];
+    if (!Object.keys(store[type]).length) delete store[type];
+    settings.put("sms_templates", store);
+    audit.log(ctx, "sms.template", { type: "settings" }, { type, lang, reset: !text });
+    c.json(200, { ok: true, custom: !!text });
+  });
+  /** Exemple (réservation fictive) rendu avec un texte éventuellement non enregistré. */
+  function smsSample(b) {
+    const type = smsCheckType(b.type), lang = checkLang(b.lang);
+    const text = typeof b.text === "string" && b.text.trim() ? app.sms.normalizeText(b.text) : app.sms.template(type, lang);
+    const start = Date.now() + 3 * 864e5;
+    const sample = { name: I.t(lang, "mail.preview_sample_name"), email: "client@example.org", phone: "", lang, start, end: start + 3600000, ref: "AB3CD4EF", visio_url: "", client_tz: null,
+      service: { id: null, name: I.t(lang, "mail.preview_sample_service"), duration_min: 60, location: "onsite", location_detail: "" } };
+    const extra = type === "cancellation" ? { reason: "—", reason_line: I.t(lang, "mail.reason_line", { reason: "—" }) } : {};
+    return { lang, ...app.sms.compose(type, sample, { lang, token: type === "reminder" || type === "cancellation" ? null : "preview-sample-token-0123456789", template: text, extra }) };
+  }
+  router.post("/api/admin/sms/preview", (c) => { A(c, "config:write"); const m = smsSample(c.body || {}); c.json(200, { text: m.text, length: Array.from(m.text).length, max_len: app.sms.MAX_LEN }); });
+  router.post("/api/admin/sms/test", async (c) => {
+    const ctx = A(c, "config:write"); sessionOnly(c); const b = c.body || {};
+    if (!app.sms.normalizePhone(b.to)) throw new U.HttpError(400, "err.sms_phone");
+    const m = smsSample(b);
+    if (!limiter.hit("sms-test:" + c.user.id, 10, 600000)) throw new U.HttpError(429, "Trop d'essais.");
+    const r = await app.sms.test(b.to, m.text, m.lang);
+    audit.log(ctx, "sms.test", {}, { ok: r.ok, http_code: r.http_code || null }); // jamais le numéro ni le texte
+    c.json(200, r);
   });
   router.get("/api/admin/locales", (c) => { A(c, "config:write"); c.json(200, { langs: I.langs(), default: app.L.defLang() }); });
   router.post("/api/admin/mail/test", (c) => {
