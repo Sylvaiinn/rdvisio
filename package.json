@@ -1,6 +1,6 @@
 {
   "name": "rdvisio",
-  "version": "1.5.1",
+  "version": "1.6.0",
   "description": "Application open-source de prise de rendez-vous, auto-hébergeable, sans dépendance.",
   "license": "AGPL-3.0-or-later",
   "private": true,
