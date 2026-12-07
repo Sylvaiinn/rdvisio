@@ -109,11 +109,11 @@ function calendar() {
     const key = `${S.ym}-${pad(d)}`, has = byDay.has(key), isFull = !has && fullDays.has(key), on = has || isFull;
     grid.append(h("button", { class: "day" + (has ? " has" : "") + (isFull ? " full" : "") + (S.day === key ? " sel" : "") + (key === today ? " today" : ""), disabled: !on, "aria-label": has ? fmtDay(zoned(y, m, d, 12, 0)) : t(isFull ? "book.day_full" : "book.day_unavailable", { date: fmtDay(zoned(y, m, d, 12, 0)) }), "aria-pressed": on ? String(S.day === key) : null, on: { click: () => { S.day = key; render(); } } }, String(d)));
   }
-  const list = S.day && byDay.get(S.day), fullList = S.day && fullDays.get(S.day), mine = showMyTz();
+  const list = S.day && byDay.get(S.day), fullList = S.day && !byDay.has(S.day) && fullDays.get(S.day), mine = showMyTz();
   const times = h("div", { class: "times" }, list || fullList ? [h("h3", {}, fmtDay((list || fullList)[0].start)), (list || []).map((x) => h("button", { class: "time", title: mine ? myTimeFull(x.start) : null, on: { click: () => { S.slot = x; pick(); } } }, fmtTime(x.start), x.spots ? h("small", {}, t("book.spots", { n: x.spots })) : null, mine ? h("small", {}, myTime(x.start)) : null)),
       (fullList || []).map((x) => h("button", { class: "time", disabled: true, "aria-label": t("book.time_full", { time: fmtTime(x.start) }) }, fmtTime(x.start), h("small", {}, t("book.full"))))]
     : [h("div", { class: "empty" }, icon("calendar"), h("span", {}, S.slots.length ? t("book.pick_day") : t("book.no_slots_month")))]);
-  const wl = CFG.waitlist && (!S.slots.length || (S.day && fullDays.has(S.day))) ? waitlist() : null; // jour ou créneau complet, pas seulement mois vide
+  const wl = CFG.waitlist && (!S.slots.length || (S.day && !byDay.has(S.day) && fullDays.has(S.day))) ? waitlist() : null; // seulement si le jour n'a plus aucun créneau libre
   return h("div", {}, h("h2", {}, t("book.choose_date")),
     h("div", { class: "pickgrid" }, h("div", {}, h("div", { class: "cal-head" }, h("h3", {}, monthName), h("div", { class: "cal-nav" },
       h("button", { "aria-label": t("book.prev_month"), disabled: S.ym <= minYm, on: { click: () => shiftMonth(-1) } }, icon("left")), h("button", { "aria-label": t("book.next_month"), disabled: S.ym >= maxYm, on: { click: () => shiftMonth(1) } }, icon("right")))), grid), times),
