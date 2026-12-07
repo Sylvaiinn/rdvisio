@@ -34,7 +34,7 @@ rdv.example.org {
 | Personnalisation | nom, couleur, logo, accroche, textes, vocabulaire (client → patient…), pied de page, mentions légales, modèles métier |
 | Intégration | page embarquable (`?embed=1`, `EMBED_ORIGINS`), flux iCalendar, API REST, webhooks signés, serveur MCP |
 | Équipe | rôles propriétaire / administrateur / équipe, double authentification TOTP (QR code, codes de secours), SSO OpenID Connect |
-| Interface | agenda hebdomadaire (clic pour créer), tableau de bord, calendrier mensuel côté client, thème clair/sombre automatique, police Geist embarquée (aucune ressource externe) |
+| Interface | agenda hebdomadaire (clic pour créer), tableau de bord, calendrier mensuel côté client, thème clair/sombre automatique, police Inter embarquée (aucune ressource externe) |
 | Exploitation | journal d'audit (CSV, JSON, SIEM, sortie standard), conservation configurable, sauvegarde quotidienne chiffrée, export CSV |
 
 Hors périmètre de cette version : paiement en ligne (le prix est affiché seulement), SMS, traduction anglaise, synchronisation bidirectionnelle avec Google/Outlook (lecture seule via le flux iCal), multi-établissements, application mobile native.

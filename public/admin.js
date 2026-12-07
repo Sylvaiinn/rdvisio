@@ -124,7 +124,7 @@ async function agendaPage(el) {
       const top = (b.start - ds) / 3600000 * HH - h0 * HH, hgt = Math.max(24, (b.end - b.start) / 3600000 * HH - 2);
       const svc = SERVICES.find((x) => x.id === b.service.id), n = lanes.length;
       const ev = h("button", { class: "ev" + (b.end < Date.now() ? " past" : ""), title: `${b.name} — ${b.service.name}`, on: { click: (e) => { e.stopPropagation(); bookingDetail(b.id); } } }, h("b", {}, `${fmtTime(b.start)} ${b.name}`), hgt > 40 ? b.service.name : null);
-      ev.style.top = top + "px"; ev.style.height = hgt + "px"; ev.style.setProperty("--c", (svc && svc.color) || "#0f6b5b");
+      ev.style.top = top + "px"; ev.style.height = hgt + "px"; ev.style.setProperty("--c", (svc && svc.color) || "#5b4cf5");
       if (n > 1) { ev.style.left = `calc(${b._l / n * 100}% + 2px)`; ev.style.right = `calc(${(1 - (b._l + 1) / n) * 100}% + 2px)`; }
       col.append(ev);
     }
@@ -200,7 +200,7 @@ async function servicesPage(el) {
       h("td", {}, h("span", { class: "badge " + (s.active ? "confirmed" : "cancelled") }, s.active ? "Actif" : "Archivé")), h("td", { class: "right" }, h("button", { class: "link", on: { click: () => serviceEditor(s) } }, "Modifier")))))) : h("p", { class: "muted" }, "Aucun service.")));
 }
 function serviceEditor(s = null) {
-  const n = !s; s = s || { name: "", description: "", duration_min: 30, buffer_before: 0, buffer_after: 0, price_cents: 0, currency: "EUR", location: "onsite", location_detail: "", visio_mode: "none", visio_url: "", capacity: 1, min_notice_min: 120, max_days_ahead: 60, step_min: 0, active: true, require_phone: false, color: "#0f6b5b", questions: [], resource_ids: [] };
+  const n = !s; s = s || { name: "", description: "", duration_min: 30, buffer_before: 0, buffer_after: 0, price_cents: 0, currency: "EUR", location: "onsite", location_detail: "", visio_mode: "none", visio_url: "", capacity: 1, min_notice_min: 120, max_days_ahead: 60, step_min: 0, active: true, require_phone: false, color: "#5b4cf5", questions: [], resource_ids: [] };
   const qBox = h("div", {}); let qs = JSON.parse(JSON.stringify(s.questions));
   const drawQ = () => mount(qBox, qs.map((q, i) => h("div", { class: "row", style: "margin-bottom:6px" }, h("input", { value: q.label, placeholder: "Question", on: { input: (e) => q.label = e.target.value } }),
     h("select", { on: { change: (e) => { q.type = e.target.value; drawQ(); } } }, [["text", "Texte court"], ["textarea", "Texte long"], ["select", "Liste"]].map(([v, l]) => h("option", { value: v, selected: q.type === v }, l))),
@@ -240,7 +240,7 @@ async function resourcesPage(el) {
         h("td", { class: "right" }, h("button", { class: "link", on: { click: () => run(async () => { await api("DELETE", "/api/admin/exceptions/" + x.id); resourcesPage(el); }) } }, "Retirer")))))) : h("p", { class: "muted" }, "Aucune période bloquée.")));
 }
 function resourceEditor(r = null) {
-  const n = !r; r = r || { name: "", kind: "person", color: "#0f6b5b", active: true, availability: [{ weekday: 1, start: "09:00", end: "12:00" }, { weekday: 1, start: "14:00", end: "18:00" }] };
+  const n = !r; r = r || { name: "", kind: "person", color: "#5b4cf5", active: true, availability: [{ weekday: 1, start: "09:00", end: "12:00" }, { weekday: 1, start: "14:00", end: "18:00" }] };
   const av = JSON.parse(JSON.stringify(r.availability));
   const box = h("div", {});
   const draw = () => mount(box, WD_ORDER.map((d) => h("div", { class: "hours" }, h("strong", {}, WD[d]), h("div", {}, av.map((a, i) => a.weekday === d ? h("div", { class: "range" }, h("input", { type: "time", value: a.start, on: { change: (e) => a.start = e.target.value } }), "→", h("input", { type: "time", value: a.end, on: { change: (e) => a.end = e.target.value } }), h("button", { class: "link", on: { click: () => { av.splice(i, 1); draw(); } } }, "✕")) : null),

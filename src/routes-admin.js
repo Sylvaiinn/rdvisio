@@ -255,7 +255,7 @@ function register(app, router) {
   };
   router.post("/api/admin/resources", (c) => {
     const ctx = A(c, "config:write"); const d = resData(c.body || {}, true);
-    const r = db.prepare("INSERT INTO resources(name,kind,color,active,position) VALUES(?,?,?,?,?)").run(d.name, d.kind || "person", d.color || "#0f6b5b", d.active ?? 1, d.position ?? num(db.prepare("SELECT COALESCE(MAX(position),0)+1 p FROM resources").get().p));
+    const r = db.prepare("INSERT INTO resources(name,kind,color,active,position) VALUES(?,?,?,?,?)").run(d.name, d.kind || "person", d.color || "#5b4cf5", d.active ?? 1, d.position ?? num(db.prepare("SELECT COALESCE(MAX(position),0)+1 p FROM resources").get().p));
     const id = num(r.lastInsertRowid);
     if (c.body.availability) setAvail(id, c.body.availability);
     audit.log(ctx, "resource.created", { type: "resource", id }, { name: d.name });

@@ -41,7 +41,7 @@ function home() {
   const cards = CFG.services.map((s) => {
     const b = h("button", { class: "svc", on: { click: () => nav("/book/" + s.slug) } },
       h("div", { class: "ic" }, icon(LOCICON[s.location] || "calendar", "lg")), h("strong", {}, s.name), s.description ? h("p", {}, s.description) : null,
-      h("div", { class: "meta" }, h("span", {}, icon("clock"), s.duration_min + " min"), h("span", {}, icon("euro"), money(s.price_cents, s.currency)), h("span", {}, icon(LOCICON[s.location] || "pin"), LOC[s.location])));
+      h("div", { class: "meta" }, h("span", {}, icon("clock"), s.duration_min + " min"), h("span", {}, money(s.price_cents, s.currency)), h("span", {}, icon(LOCICON[s.location] || "pin"), LOC[s.location])));
     b.style.setProperty("--c", s.color); return b;
   });
   mount(root, shell(h("section", { class: "hero" }, h("h2", {}, `Choisissez votre ${v.appointment}`), h("p", {}, CFG.tagline)), h("div", { class: "svc-grid" }, cards)));
@@ -73,7 +73,7 @@ function infoPanel() {
   return h("aside", { class: "info" },
     h("button", { class: "link back", on: { click: () => (S.step === 3 && !qs.get("embed-lock") ? (S.slot = null, pick()) : nav("/book" + (CFG.services.length > 1 ? "?list=1" : ""))) } }, icon("left"), S.step === 3 ? "Changer d'horaire" : "Tous les services"),
     h("h2", {}, s.name),
-    h("div", { class: "meta" }, h("span", {}, icon("clock"), s.duration_min + " minutes"), h("span", {}, icon("euro"), money(s.price_cents, s.currency)),
+    h("div", { class: "meta" }, h("span", {}, icon("clock"), s.duration_min + " minutes"), h("span", {}, money(s.price_cents, s.currency)),
       h("span", {}, icon(LOCICON[s.location] || "pin"), LOC[s.location] + (s.location_detail ? " — " + s.location_detail : "")), s.visio ? h("span", {}, icon("video"), "Lien de visioconférence fourni") : null,
       s.capacity > 1 ? h("span", {}, icon("users"), `${s.capacity} places par session`) : null),
     s.description ? h("p", { class: "desc" }, s.description) : null,
