@@ -101,6 +101,43 @@ CREATE TABLE annual_closures(
 );
 `,
 `
+ALTER TABLE bookings ADD COLUMN seats INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE services ADD COLUMN max_seats INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE services ADD COLUMN require_all_resources INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE resources ADD COLUMN priority INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE booking_resources(
+  booking_id INTEGER NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
+  resource_id INTEGER NOT NULL REFERENCES resources(id) ON DELETE CASCADE, PRIMARY KEY(booking_id, resource_id)
+);
+CREATE INDEX booking_resources_res ON booking_resources(resource_id);
+INSERT INTO booking_resources(booking_id, resource_id) SELECT id, resource_id FROM bookings WHERE resource_id IS NOT NULL;
+ALTER TABLE waitlist ADD COLUMN status TEXT NOT NULL DEFAULT 'waiting';
+ALTER TABLE waitlist ADD COLUMN seats INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE waitlist ADD COLUMN offered_at INTEGER;
+ALTER TABLE waitlist ADD COLUMN expires_at INTEGER;
+ALTER TABLE waitlist ADD COLUMN slot_start INTEGER;
+ALTER TABLE waitlist ADD COLUMN slot_end INTEGER;
+ALTER TABLE waitlist ADD COLUMN block_start INTEGER;
+ALTER TABLE waitlist ADD COLUMN block_end INTEGER;
+ALTER TABLE waitlist ADD COLUMN hold_resources TEXT;
+ALTER TABLE waitlist ADD COLUMN resolved_at INTEGER;
+ALTER TABLE waitlist ADD COLUMN booking_id INTEGER;
+UPDATE waitlist SET status='offered' WHERE notified_at IS NOT NULL;
+CREATE INDEX waitlist_lookup ON waitlist(service_id, date, status);
+CREATE TABLE calendars_external(
+  id INTEGER PRIMARY KEY, label TEXT NOT NULL, url_enc TEXT NOT NULL,
+  resource_id INTEGER REFERENCES resources(id) ON DELETE CASCADE,
+  active INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL,
+  last_sync INTEGER, last_attempt INTEGER, last_status TEXT, last_error TEXT, last_count INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE external_events(
+  id INTEGER PRIMARY KEY, calendar_id INTEGER NOT NULL REFERENCES calendars_external(id) ON DELETE CASCADE,
+  uid TEXT NOT NULL, start_ts INTEGER NOT NULL, end_ts INTEGER NOT NULL, transp TEXT NOT NULL DEFAULT 'OPAQUE'
+);
+CREATE INDEX external_events_time ON external_events(start_ts, end_ts);
+CREATE INDEX external_events_cal ON external_events(calendar_id);
+`,
+`
 ALTER TABLE bookings ADD COLUMN lang TEXT;
 ALTER TABLE bookings ADD COLUMN client_tz TEXT;
 ALTER TABLE waitlist ADD COLUMN lang TEXT;

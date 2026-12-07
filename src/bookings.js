@@ -21,14 +21,19 @@ function make(app) {
     return "";
   }
 
+  const qRids = db.prepare("SELECT resource_id FROM booking_resources WHERE booking_id=? ORDER BY resource_id");
+  const ridsOf = (b) => { const r = qRids.all(b.id).map((x) => x.resource_id); return r.length ? r : b.resource_id != null ? [b.resource_id] : []; };
+  const setRids = (id, rids) => { db.prepare("DELETE FROM booking_resources WHERE booking_id=?").run(id); for (const r of rids) db.prepare("INSERT OR IGNORE INTO booking_resources(booking_id,resource_id) VALUES(?,?)").run(id, r); };
+
   function view(b, extra = {}) {
     if (!b) return null;
     const s = getService.get(b.service_id);
+    const seats = b.seats || 1;
     return {
       id: b.id, ref: b.ref, status: b.status, start: b.start_ts, end: b.end_ts, name: b.name, email: b.email, phone: b.phone,
-      notes: b.notes, answers: JSON.parse(b.answers || "{}"), resource_id: b.resource_id, visio_url: b.visio_url, source: b.source,
+      notes: b.notes, answers: JSON.parse(b.answers || "{}"), resource_id: b.resource_id, resource_ids: ridsOf(b), seats, total_cents: s ? s.price_cents * seats : 0, visio_url: b.visio_url, source: b.source,
       lang: b.lang || null, client_tz: b.client_tz || null, created_at: b.created_at, updated_at: b.updated_at, sequence: b.seq || 0, cancel_reason: b.cancel_reason,
-      service: s ? { id: s.id, slug: s.slug, name: s.name, duration_min: s.duration_min, location: s.location, location_detail: s.location_detail, price_cents: s.price_cents, currency: s.currency, cancel_limit_hours: P.cancelLimitHours(s, settings) } : null,
+      service: s ? { id: s.id, slug: s.slug, name: s.name, duration_min: s.duration_min, location: s.location, location_detail: s.location_detail, price_cents: s.price_cents, currency: s.currency, max_seats: s.max_seats || 1, cancel_limit_hours: P.cancelLimitHours(s, settings) } : null,
       ...extra,
     };
   }
@@ -57,23 +62,30 @@ function make(app) {
     const start = Math.floor(+input.start);
     if (!Number.isFinite(start)) throw new U.HttpError(400, "err.slot_invalid");
     const lang = app.L.pick(input.lang), clientTz = typeof input.clientTz === "string" && input.clientTz.length <= 64 && U.validTz(input.clientTz) ? input.clientTz : null;
+    const seats = input.seats === undefined || input.seats === null || input.seats === "" ? 1 : Number(input.seats);
+    const maxSeats = Math.max(1, opts.force ? service.capacity : Math.min(service.max_seats || 1, service.capacity));
+    if (!Number.isInteger(seats) || seats < 1) throw new U.HttpError(400, "err.seats_invalid");
+    if (seats > maxSeats) throw new U.HttpError(400, maxSeats === 1 ? "err.seats_one" : "err.seats_max", undefined, { max: maxSeats });
     const result = tx(db, () => {
       if (!opts.force && settings.get("max_open_per_email") <= openCount(email)) throw new U.HttpError(429, "err.too_many_open");
-      const hit = slots.check(service, start, { force: !!opts.force, ignoreNotice: !!opts.force, resourceId: input.resourceId ? +input.resourceId : undefined });
-      if (!hit) throw new U.HttpError(409, "err.slot_taken");
+      const hit = slots.check(service, start, { force: !!opts.force, ignoreNotice: !!opts.force, resourceId: input.resourceId ? +input.resourceId : undefined, seats, now: opts.now, ignoreHold: opts.holdId });
+      if (!hit) throw new U.HttpError(409, seats > 1 ? "err.seats_short" : "err.slot_taken");
       const ref = newRef();
       const token = U.rand(24);
       const end = start + service.duration_min * MIN;
       const now = Date.now();
-      const r = db.prepare(`INSERT INTO bookings(ref,service_id,resource_id,start_ts,end_ts,block_start,block_end,status,name,email,phone,notes,answers,token_hash,visio_url,source,created_at,updated_at,ip,lang,client_tz)
-        VALUES(?,?,?,?,?,?,?,'confirmed',?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+      const r = db.prepare(`INSERT INTO bookings(ref,service_id,resource_id,start_ts,end_ts,block_start,block_end,status,name,email,phone,notes,answers,token_hash,visio_url,source,created_at,updated_at,ip,lang,client_tz,seats)
+        VALUES(?,?,?,?,?,?,?,'confirmed',?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
         ref, service.id, hit.resource_id, start, end, start - service.buffer_before * MIN, end + service.buffer_after * MIN,
-        name, email, phone, notes, JSON.stringify(answers), U.sha256(token), visioFor(service, ref), opts.source || "public", now, now, ctx && ctx.ip || null, lang, clientTz);
-      return { id: num(r.lastInsertRowid), token };
+        name, email, phone, notes, JSON.stringify(answers), U.sha256(token), visioFor(service, ref), opts.source || "public", now, now, ctx && ctx.ip || null, lang, clientTz, seats);
+      const id = num(r.lastInsertRowid);
+      setRids(id, hit.resource_ids || [hit.resource_id]);
+      return { id, token };
     });
     const booking = view(db.prepare("SELECT * FROM bookings WHERE id=?").get(result.id));
-    app.audit.log(ctx, "booking.created", { type: "booking", id: booking.id }, { ref: booking.ref, service: service.id, start });
+    app.audit.log(ctx, "booking.created", { type: "booking", id: booking.id }, { ref: booking.ref, service: service.id, start, seats });
     app.hooks.emit("booking.created", { booking });
+    app.waitlist.onBooked(db.prepare("SELECT * FROM bookings WHERE id=?").get(result.id), { offerId: opts.holdId, now: opts.now });
     if (opts.notify !== false) app.mail.bookingConfirmation(booking, result.token);
     return { booking, token: result.token };
   }
@@ -97,7 +109,7 @@ function make(app) {
     app.audit.log(ctx, "booking.cancelled", { type: "booking", id }, { ref: v.ref, by: opts.byClient ? "client" : "staff" });
     app.hooks.emit("booking.cancelled", { booking: v });
     if (opts.notify !== false) app.mail.bookingCancelled(v, !!opts.byClient);
-    app.mail.notifyWaitlist(b);
+    app.waitlist.onFreed(b, { rids: ridsOf(b) });
     return v;
   }
 
@@ -112,19 +124,21 @@ function make(app) {
       const limit = P.cancelLimitHours(service, settings);
       if (limit && b.start_ts - Date.now() < limit * 3600000) throw new U.HttpError(403, "err.move_too_late", undefined, { limit });
     }
+    const oldRids = ridsOf(b);
     tx(db, () => {
-      const hit = slots.check(service, start, { force: !!opts.force, ignoreNotice: !!opts.force, ignoreBooking: id });
+      const hit = slots.check(service, start, { force: !!opts.force, ignoreNotice: !!opts.force, ignoreBooking: id, seats: b.seats || 1 });
       if (!hit) throw new U.HttpError(409, "err.slot_taken");
       const end = start + service.duration_min * MIN;
       db.prepare("UPDATE bookings SET seq=seq+1, start_ts=?,end_ts=?,block_start=?,block_end=?,resource_id=?,updated_at=? WHERE id=?")
         .run(start, end, start - service.buffer_before * MIN, end + service.buffer_after * MIN, hit.resource_id, Date.now(), id);
+      setRids(id, hit.resource_ids || [hit.resource_id]);
       db.prepare("DELETE FROM reminders_sent WHERE booking_id=?").run(id);
     });
     const v = getById(id);
     app.audit.log(ctx, "booking.moved", { type: "booking", id }, { ref: v.ref, from: b.start_ts, to: start });
     app.hooks.emit("booking.moved", { booking: v, previous_start: b.start_ts });
     if (opts.notify !== false) app.mail.bookingMoved(v, opts.token);
-    app.mail.notifyWaitlist(b);
+    app.waitlist.onFreed(b, { rids: oldRids });
     return v;
   }
 
@@ -136,7 +150,12 @@ function make(app) {
     if (status === "cancelled") return cancel(ctx, id, "", {});
     if (status === "confirmed" && b.status !== "confirmed") {
       const service = getService.get(b.service_id);
-      if (!slots.check(service, b.start_ts, { force: true, ignoreBooking: id })) throw new U.HttpError(409, "err.slot_retaken");
+      tx(db, () => {
+        const hit = slots.check(service, b.start_ts, { force: true, ignoreBooking: id, seats: b.seats || 1 });
+        if (!hit) throw new U.HttpError(409, "err.slot_retaken");
+        db.prepare("UPDATE bookings SET resource_id=? WHERE id=?").run(hit.resource_id, id);
+        setRids(id, hit.resource_ids || [hit.resource_id]);
+      });
     }
     db.prepare("UPDATE bookings SET status=?, seq=seq+1, updated_at=? WHERE id=?").run(status, Date.now(), id);
     const v = getById(id);
@@ -165,7 +184,7 @@ function make(app) {
     const where = [], p = [];
     if (q.status) { where.push("b.status=?"); p.push(q.status); }
     if (q.serviceId) { where.push("b.service_id=?"); p.push(+q.serviceId); }
-    if (q.resourceId) { where.push("b.resource_id=?"); p.push(+q.resourceId); }
+    if (q.resourceId) { where.push("(b.resource_id=? OR EXISTS(SELECT 1 FROM booking_resources br WHERE br.booking_id=b.id AND br.resource_id=?))"); p.push(+q.resourceId, +q.resourceId); }
     if (q.from) { where.push("b.start_ts >= ?"); p.push(+q.from); }
     if (q.to) { where.push("b.start_ts < ?"); p.push(+q.to); }
     if (q.q) { where.push("(b.name LIKE ? ESCAPE '\\' OR b.email LIKE ? ESCAPE '\\' OR b.ref LIKE ? ESCAPE '\\')"); const l = "%" + String(q.q).replace(/[%_\\]/g, "\\$&") + "%"; p.push(l, l, l); }

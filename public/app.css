@@ -222,3 +222,8 @@ main.login .login-head{text-align:center}main.login .login-head .logo{margin:0 a
 .tzchk{display:inline-flex;align-items:center;gap:4px;margin-left:12px;font-weight:400;cursor:pointer}.tzchk input{width:auto}
 .time small+small{display:block;opacity:.65;font-size:.7rem}
 .mailprev{width:100%;height:560px;border:1px solid var(--line);border-radius:8px;background:#fff}.tokchips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 12px}.tokchips button{font:.78rem ui-monospace,monospace;padding:2px 8px}
+
+.cal .day.full{color:var(--muted);background:repeating-linear-gradient(135deg,transparent 0 4px,color-mix(in srgb,var(--muted) 14%,transparent) 4px 5px)}
+.cal .day.full:disabled{opacity:1}
+.time:disabled small{opacity:.8}
+.seatpick{margin:14px 0}.seatpick select{width:auto;min-width:90px}

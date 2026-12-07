@@ -62,6 +62,16 @@ Administration → **Données personnelles** : purge automatique des rendez-vous
 - **Agendas et horaires → Fermetures** : jours fériés d'un pays (FR, BE, CH, CA-QC, DE, ES, IT, LU, PT, GB, US, calculés sans service externe) et fermetures annuelles récurrentes. Les rendez-vous en conflit sont listés, jamais supprimés ; l'envoi d'un courriel aux clients touchés est facultatif.
 - Les invitations `.ics` utilisent `REQUEST` / `CANCEL` avec un `SEQUENCE` croissant : un déplacement ou une annulation met à jour l'agenda du client.
 
+## Occupation externe (calendriers ICS en lecture)
+
+**Agendas et horaires → Calendriers externes.** Collez le lien d'abonnement ICS (Google, Outlook, Nextcloud, Apple… : `https://…` ou `webcal://…`), sans OAuth. Les événements occupés bloquent les créneaux de l'agenda choisi, ou de tous les agendas si aucun n'est rattaché.
+
+- Réglages : import activé (désactivé par défaut), fréquence 15 min à 24 h (défaut 1 h), URL privées/HTTP autorisées (désactivé par défaut). CalDAV n'est pas géré (ICS uniquement).
+- L'URL est chiffrée en base (elle contient souvent un jeton), masquée après enregistrement, absente du journal d'audit.
+- Fenêtre importée : −1 à +120 jours, 5 Mo et 5000 événements maximum. Gérés : fuseaux (TZID), journées entières, DURATION, RRULE DAILY/WEEKLY/MONTHLY/YEARLY (INTERVAL, COUNT, UNTIL, BYDAY, BYMONTHDAY, BYMONTH, BYSETPOS), EXDATE, RECURRENCE-ID. `STATUS:CANCELLED` et `TRANSP:TRANSPARENT` sont ignorés.
+- Une erreur de synchronisation ne bloque jamais la réservation : le dernier cache reste utilisé ; une alerte s'affiche si la dernière synchro réussie a plus de 3 fois la fréquence.
+- Sécurité : HTTPS obligatoire et adresses privées/loopback refusées (comme les webhooks) sauf si les URL privées sont autorisées ; les métadonnées cloud et le lien-local (169.254.0.0/16) sont toujours refusés ; redirections manuelles (3 max) revalidées ; délai de 10 s ; aucun corps d'erreur distant n'est renvoyé.
+
 ## Sécurité du SSO
 
 La signature de l'id_token n'est pas revérifiée : il est reçu directement du point de terminaison de jeton en TLS (OIDC Core §3.1.3.7) ; `iss`, `aud`, `azp`, `nonce` et `exp` sont contrôlés. Aucune redirection n'est suivie et les points de terminaison exigent https. Les adresses privées sont autorisées volontairement (fournisseur sur votre réseau local).

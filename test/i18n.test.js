@@ -183,3 +183,11 @@ test("plus de chaîne française en dur dans les parcours client (book.js, manag
     assert.deepEqual(bad, [], f + " : texte français en dur");
   }
 });
+
+test("fr.json et en.json ont exactement les mêmes clés", () => {
+  const dir = path.join(__dirname, "..", "src", "locales");
+  const fr = Object.keys(JSON.parse(fs.readFileSync(path.join(dir, "fr.json"), "utf8"))).sort();
+  const en = Object.keys(JSON.parse(fs.readFileSync(path.join(dir, "en.json"), "utf8"))).sort();
+  assert.deepEqual(fr.filter((k) => !en.includes(k)), [], "clés absentes de en.json");
+  assert.deepEqual(en.filter((k) => !fr.includes(k)), [], "clés absentes de fr.json");
+});

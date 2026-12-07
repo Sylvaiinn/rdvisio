@@ -124,8 +124,8 @@ function register(app, router) {
   router.get("/api/admin/bookings/export", (c) => {
     A(c, "bookings:read");
     const rows = bookings.list({ ...c.query, limit: 1000 }, auth.allowedServices(c));
-    const head = ["ref", "statut", "debut", "fin", "service", "nom", "email", "telephone", "notes"];
-    const csv = [head.join(",")].concat(rows.map((b) => [b.ref, b.status, new Date(b.start).toISOString(), new Date(b.end).toISOString(), b.service.name, b.name, b.email, b.phone, b.notes].map(U.csvCell).join(","))).join("\n");
+    const head = ["ref", "statut", "debut", "fin", "service", "nom", "email", "telephone", "places", "notes"];
+    const csv = [head.join(",")].concat(rows.map((b) => [b.ref, b.status, new Date(b.start).toISOString(), new Date(b.end).toISOString(), b.service.name, b.name, b.email, b.phone, b.seats, b.notes].map(U.csvCell).join(","))).join("\n");
     c.text(200, "\ufeff" + csv, "text/csv; charset=utf-8", { "content-disposition": 'attachment; filename="rendez-vous.csv"' });
   });
   const ownBooking = (c, id) => {
@@ -170,7 +170,7 @@ function register(app, router) {
     }
     return Object.keys(out).length ? JSON.stringify(out) : null;
   }
-  const svcRow = (s) => ({ ...s, active: !!s.active, require_phone: !!s.require_phone, questions: JSON.parse(s.questions || "[]"), reminder_hours: P.parseReminders(s.reminder_hours), reminder_tpl: parseTpl(s.reminder_tpl), resource_ids: db.prepare("SELECT resource_id FROM service_resources WHERE service_id=?").all(s.id).map((r) => r.resource_id) });
+  const svcRow = (s) => ({ ...s, active: !!s.active, require_phone: !!s.require_phone, require_all_resources: !!s.require_all_resources, questions: JSON.parse(s.questions || "[]"), reminder_hours: P.parseReminders(s.reminder_hours), reminder_tpl: parseTpl(s.reminder_tpl), resource_ids: db.prepare("SELECT resource_id FROM service_resources WHERE service_id=?").all(s.id).map((r) => r.resource_id) });
   function svcData(b, cur = {}) {
     const o = {};
     const set = (k, v) => { o[k] = v; };
@@ -186,6 +186,10 @@ function register(app, router) {
     if (b.visio_mode !== undefined) { if (!VISIO.includes(b.visio_mode)) throw new U.HttpError(400, "Mode visio invalide."); set("visio_mode", b.visio_mode); }
     if (b.visio_url !== undefined) { if (b.visio_url && !/^https:\/\/[^\s"'<>]+$/.test(b.visio_url)) throw new U.HttpError(400, "Lien de visio : https requis."); set("visio_url", b.visio_url); }
     if (b.capacity !== undefined) set("capacity", int(b.capacity, 1, 500, "Capacité"));
+    if (b.max_seats !== undefined) set("max_seats", int(b.max_seats, 1, 500, "Places max par réservation"));
+    const cap = o.capacity ?? cur.capacity ?? 1, ms = o.max_seats ?? cur.max_seats ?? 1;
+    if (ms > cap) throw new U.HttpError(400, "Places max par réservation : ne peut pas dépasser la capacité du créneau.");
+    if (b.require_all_resources !== undefined) set("require_all_resources", b.require_all_resources ? 1 : 0);
     if (b.min_notice_min !== undefined) set("min_notice_min", int(b.min_notice_min, 0, 43200, "Délai minimal"));
     if (b.max_days_ahead !== undefined) set("max_days_ahead", int(b.max_days_ahead, 1, 730, "Horizon"));
     if (b.step_min !== undefined) set("step_min", int(b.step_min, 0, 720, "Pas"));
@@ -267,6 +271,7 @@ function register(app, router) {
     if (b.color !== undefined) { if (!/^#[0-9a-fA-F]{6}$/.test(b.color)) throw new U.HttpError(400, "Couleur invalide."); o.color = b.color; }
     if (b.active !== undefined) o.active = b.active ? 1 : 0;
     if (b.position !== undefined) o.position = int(b.position, 0, 10000, "Position");
+    if (b.priority !== undefined) o.priority = int(b.priority, 0, 10000, "Priorité");
     return o;
   };
   const setAvail = (id, list) => {
@@ -282,7 +287,7 @@ function register(app, router) {
   };
   router.post("/api/admin/resources", (c) => {
     const ctx = A(c, "config:write"); const d = resData(c.body || {}, true);
-    const r = db.prepare("INSERT INTO resources(name,kind,color,active,position) VALUES(?,?,?,?,?)").run(d.name, d.kind || "person", d.color || "#5b4cf5", d.active ?? 1, d.position ?? num(db.prepare("SELECT COALESCE(MAX(position),0)+1 p FROM resources").get().p));
+    const r = db.prepare("INSERT INTO resources(name,kind,color,active,position,priority) VALUES(?,?,?,?,?,?)").run(d.name, d.kind || "person", d.color || "#5b4cf5", d.active ?? 1, d.position ?? num(db.prepare("SELECT COALESCE(MAX(position),0)+1 p FROM resources").get().p), d.priority ?? 0);
     const id = num(r.lastInsertRowid);
     if (c.body.availability) setAvail(id, c.body.availability);
     audit.log(ctx, "resource.created", { type: "resource", id }, { name: d.name });
@@ -301,11 +306,25 @@ function register(app, router) {
     const ctx = A(c, "config:write");
     const cur = db.prepare("SELECT * FROM resources WHERE id=?").get(+c.params.id); if (!cur) throw new U.HttpError(404, "Ressource introuvable.");
     if (num(db.prepare("SELECT COUNT(*) c FROM resources WHERE active=1").get().c) <= 1 && cur.active) throw new U.HttpError(409, "Gardez au moins une ressource active.");
-    if (num(db.prepare("SELECT COUNT(*) c FROM bookings WHERE resource_id=? AND status='confirmed' AND start_ts>?").get(cur.id, Date.now()).c)) throw new U.HttpError(409, "Des rendez-vous à venir utilisent cette ressource.");
+    if (num(db.prepare("SELECT COUNT(*) c FROM bookings b WHERE (b.resource_id=? OR EXISTS(SELECT 1 FROM booking_resources br WHERE br.booking_id=b.id AND br.resource_id=?)) AND b.status='confirmed' AND b.start_ts>?").get(cur.id, cur.id, Date.now()).c)) throw new U.HttpError(409, "Des rendez-vous à venir utilisent cette ressource.");
     db.prepare("DELETE FROM resources WHERE id=?").run(cur.id);
     audit.log(ctx, "resource.deleted", { type: "resource", id: cur.id }, { name: cur.name });
     c.json(200, { deleted: true });
   });
+  /* ---------- liste d'attente ---------- */
+  const wlOwn = (c, id) => {
+    const w = db.prepare("SELECT * FROM waitlist WHERE id=?").get(+id), allowed = auth.allowedServices(c);
+    if (!w || (allowed && !allowed.includes(w.service_id))) throw new U.HttpError(404, "Entrée introuvable.");
+    return w;
+  };
+  router.get("/api/admin/waitlist", (c) => {
+    A(c, "bookings:read");
+    c.json(200, { ...app.waitlist.list(c.query, auth.allowedServices(c)), mode: settings.get("waitlist_mode"), hold_hours: settings.get("waitlist_hold_hours"), enabled: settings.get("waitlist_enabled") });
+  });
+  router.delete("/api/admin/waitlist/:id", (c) => { const ctx = A(c, "bookings:write"); const w = wlOwn(c, c.params.id); c.json(200, app.waitlist.remove(ctx, w.id)); });
+  router.post("/api/admin/waitlist/:id/notify", (c) => { const ctx = A(c, "bookings:write"); const w = wlOwn(c, c.params.id); c.json(200, { entry: app.waitlist.notify(ctx, w.id, { start: (c.body || {}).start }) }); });
+  router.post("/api/admin/waitlist/sweep", (c) => { A(c, "bookings:write"); c.json(200, app.waitlist.sweep()); });
+
   /** Prévient par courriel (sans rien annuler) les clients dont le rendez-vous tombe sur une fermeture. */
   function notifyClosure(conflicts, fallbackLabel = "") {
     let n = 0;
@@ -402,6 +421,7 @@ function register(app, router) {
     const ctx = A(c, "config:write");
     const b = c.body || {}; const keys = Object.keys(b);
     for (const k of keys) { if (k === "ical_token") throw new U.HttpError(400, "Réglage inconnu."); }
+    if (keys.includes("busy_allow_private") && c.token) throw new U.HttpError(403, "Réservé à la session web.");
     tx(db, () => { for (const k of keys) settings.set(k, b[k]); });
     audit.log(ctx, "settings.updated", { type: "settings" }, { keys });
     c.json(200, { settings: settings.all() });

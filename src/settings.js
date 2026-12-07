@@ -20,6 +20,8 @@ const DEFAULTS = {
   notify_email: "",           // adresse du professionnel (copie des réservations)
   ical_token: "",
   waitlist_enabled: true,
+  waitlist_mode: "all",       // « all » : tous les inscrits sont prévenus ; « first » : le premier inscrit reçoit la place, retenue pour lui
+  waitlist_hold_hours: 24,    // mode « first » : durée de maintien de la place offerte (heures)
   show_powered_by: true,
   rgpd_purge_days: 0,         // RGPD : purge des rendez-vous terminés/annulés après N jours (0 = jamais)
   rgpd_anonymize: false,      // anonymiser au lieu de supprimer
@@ -28,6 +30,9 @@ const DEFAULTS = {
   rgpd_self_erase: false,     // lien « supprimer mes données » sur la page de gestion
   holiday_country: "",       // code pays de la liste intégrée (vide = aucun férié)
   holiday_reopened: [],       // identifiants de fériés laissés ouverts
+  busy_enabled: false,        // occupation externe : import de calendriers ICS en lecture
+  busy_refresh_min: 60,       // fréquence d'actualisation (15 min à 24 h)
+  busy_allow_private: false,  // autoriser les URL privées / HTTP (réseau local)
 };
 const VALIDATE = {
   brand_name: (v) => typeof v === "string" && v.length <= 80,
@@ -49,6 +54,8 @@ const VALIDATE = {
   jitsi_url: (v) => typeof v === "string" && /^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(v),
   notify_email: (v) => typeof v === "string" && (v === "" || require("./util").validEmail(v)),
   waitlist_enabled: (v) => typeof v === "boolean",
+  waitlist_mode: (v) => v === "all" || v === "first",
+  waitlist_hold_hours: (v) => Number.isInteger(v) && v >= 1 && v <= 720,
   show_powered_by: (v) => typeof v === "boolean",
   rgpd_purge_days: (v) => v === 0 || (Number.isInteger(v) && v >= 30 && v <= 3650),
   rgpd_anonymize: (v) => typeof v === "boolean",
@@ -57,6 +64,9 @@ const VALIDATE = {
   rgpd_self_erase: (v) => typeof v === "boolean",
   holiday_country: (v) => typeof v === "string" && (v === "" || require("./holidays").validCountry(v)),
   holiday_reopened: (v) => Array.isArray(v) && v.length <= 200 && v.every((x) => typeof x === "string" && /^[a-z0-9-]{1,40}$/.test(x)),
+  busy_enabled: (v) => typeof v === "boolean",
+  busy_refresh_min: (v) => Number.isInteger(v) && v >= 15 && v <= 1440,
+  busy_allow_private: (v) => typeof v === "boolean",
 };
 function make(db) {
   const get = db.prepare("SELECT value FROM settings WHERE key=?");

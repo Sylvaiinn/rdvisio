@@ -44,7 +44,7 @@ function make(app) {
     const lang = langOf(b), loc = b.visio_url || b.service.location_detail || locLabel(lang, b.service.location) || "";
     const seq = Number.isInteger(b.sequence) && b.sequence > 0 ? b.sequence : 0;
     const l = ["BEGIN:VEVENT", `UID:${b.ref}@${new URL(cfg.publicUrl).hostname}`, `DTSTAMP:${z(b.updated_at || b.created_at || Date.now())}`, `SEQUENCE:${seq}`,
-      `DTSTART:${z(b.start)}`, `DTEND:${z(b.end)}`, `SUMMARY:${esc(b.service.name + " — " + brand())}`, `LOCATION:${esc(loc)}`, `DESCRIPTION:${esc(I.t(lang, "mail.ics.description", { ref: b.ref }))}`,
+      `DTSTART:${z(b.start)}`, `DTEND:${z(b.end)}`, `SUMMARY:${esc(b.service.name + " — " + brand())}`, `LOCATION:${esc(loc)}`, `DESCRIPTION:${esc(I.t(lang, "mail.ics.description", { ref: b.ref }) + ((b.seats || 1) > 1 ? "\n" + I.t(lang, "mail.detail.seats") + " : " + b.seats : ""))}`,
       `STATUS:${method === "CANCEL" || b.status === "cancelled" ? "CANCELLED" : "CONFIRMED"}`];
     if (method !== "PUBLISH") { l.push(`ORGANIZER;CN="${param(brand())}":mailto:${organizerAddr()}`); if (U.validEmail(b.email)) l.push(`ATTENDEE;CN="${param(b.name || b.email)}";ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION:mailto:${b.email}`); }
     l.push("END:VEVENT");
@@ -68,11 +68,13 @@ function make(app) {
   }
 
   /* ---------- valeurs, modèles et rendu ---------- */
+  const money = (lang, cents, cur) => new Intl.NumberFormat(lang === "en" ? "en-GB" : "fr-FR", { style: "currency", currency: cur || "EUR" }).format(cents / 100);
   function detailRows(b, lang) {
     const T = (k) => I.t(lang, k), tz = settings.get("tz");
     const rows = [[T("mail.detail.service"), U.clean(b.service.name)],
       [T("mail.detail.date"), when(lang, b.start)], [T("mail.detail.duration"), I.t(lang, "book.min", { n: b.service.duration_min })],
       b.visio_url ? [T("mail.detail.visio"), b.visio_url] : [T("mail.detail.place"), b.service.location_detail || locLabel(lang, b.service.location)], [T("mail.detail.ref"), b.ref]];
+    if ((b.seats || 1) > 1) rows.splice(3, 0, [T("mail.detail.seats"), String(b.seats) + (b.service.price_cents > 0 ? " — " + I.t(lang, "mail.seats_total", { total: money(lang, b.total_cents, b.service.currency) }) : "")]);
     if (validTz(b.client_tz) && b.client_tz !== tz) rows.splice(2, 0, [T("mail.detail.your_time") + " (" + b.client_tz.replace(/_/g, " ") + ")", when(lang, b.start, b.client_tz)]);
     return rows;
   }
@@ -140,17 +142,25 @@ function make(app) {
     send(b.email, compose("closure", b, { extra: label ? { closure_info: I.t(lang, "mail.closure_info", { label }) } : {} }), "closure");
   }
   function bookingMoved(b, token) { send(b.email, compose("moved", b, { token }), "moved", { ics: ics(b) }); }
-  function notifyWaitlist(raw) {
-    if (!settings.get("waitlist_enabled")) return;
-    const tz = settings.get("tz");
-    const date = U.dateStr(U.localParts(raw.start_ts, tz));
-    const rows = db.prepare("SELECT w.*, s.slug, s.name sname FROM waitlist w JOIN services s ON s.id=w.service_id WHERE w.service_id=? AND w.date=? AND w.notified_at IS NULL").all(raw.service_id, date);
-    for (const w of rows) {
-      const lang = L.pick(w.lang), shown = I.fmt(lang, U.zonedToUtc(+date.slice(0, 4), +date.slice(5, 7), +date.slice(8), 12, 0, tz), tz, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
-      send(w.email, plain(lang, I.t(lang, "mail.waitlist.subject", { brand: brand() }), [I.t(lang, "mail.waitlist.body", { name: w.name, date: shown, service: w.sname })], { actions: [{ label: I.t(lang, "mail.waitlist.button"), url: `${cfg.publicUrl}/book/${w.slug}?date=${date}`, primary: true }] }), "waitlist");
-      db.prepare("UPDATE waitlist SET notified_at=? WHERE id=?").run(Date.now(), w.id);
+  /** Courriels de liste d'attente (modèle HTML via plain()) : chacun porte le lien de désinscription. kind = joined | offered | expired. */
+  function waitlistMail(w, service, kind, x = {}) {
+    const lang = L.pick(w.lang), tz = settings.get("tz");
+    const unsub = x.unsub || (x.link && kind === "joined" && x.link);
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(w.date) ? I.fmt(lang, U.zonedToUtc(+w.date.slice(0, 4), +w.date.slice(5, 7), +w.date.slice(8), 12, 0, tz), tz, { weekday: "long", day: "numeric", month: "long", year: "numeric" }) : w.date;
+    const seats = (w.seats || 1) > 1 ? " " + I.t(lang, "wlm.seats", { n: w.seats }) : "";
+    const vars = { brand: brand(), name: w.name, service: service.name, date, seats };
+    const unsubAction = unsub ? [{ label: I.t(lang, "wlm.unsub"), url: unsub }] : [];
+    if (kind === "joined") {
+      send(w.email, plain(lang, I.t(lang, "wlm.joined.subject", vars), [I.t(lang, "wlm.joined.body", vars)], { actions: unsubAction }), "waitlist");
+    } else if (kind === "offered") {
+      const held = x.until ? I.t(lang, "wlm.offered.held", { until: when(lang, x.until) }) : I.t(lang, "wlm.offered.first");
+      send(w.email, plain(lang, I.t(lang, "wlm.offered.subject", vars), [I.t(lang, "wlm.offered.body", { ...vars, held })], { actions: [{ label: I.t(lang, "wlm.offered.button"), url: x.link, primary: true }, ...unsubAction] }), "waitlist");
+    } else if (kind === "expired") {
+      send(w.email, plain(lang, I.t(lang, "wlm.expired.subject", vars), [I.t(lang, "wlm.expired.body", vars)], { actions: unsubAction }), "waitlist");
     }
   }
+  /** Compatibilité : délègue à la liste d'attente v2. */
+  function notifyWaitlist(raw) { return app.waitlist.onFreed(raw); }
 
   function reminders() {
     const now = Date.now();
@@ -190,6 +200,6 @@ function make(app) {
   }
   function purge() { db.prepare("DELETE FROM outbox WHERE created_at < ?").run(Date.now() - 30 * 864e5); }
 
-  return { smtpConfig, requeueSkipped: () => db.prepare("UPDATE outbox SET status='pending', last_error=NULL WHERE status='skipped' AND created_at > ?").run(Date.now() - 3 * 864e5).changes, compose, plain, template, values, detailRows, layoutOpts, bookingConfirmation, bookingCancelled, bookingMoved, bookingClosureNotice, notifyWaitlist, reminders, flush, ics, icsFeed, queue, purge, pending: () => num(db.prepare("SELECT COUNT(*) c FROM outbox WHERE status='pending'").get().c) };
+  return { smtpConfig, requeueSkipped: () => db.prepare("UPDATE outbox SET status='pending', last_error=NULL WHERE status='skipped' AND created_at > ?").run(Date.now() - 3 * 864e5).changes, compose, plain, template, values, detailRows, layoutOpts, bookingConfirmation, bookingCancelled, bookingMoved, bookingClosureNotice, notifyWaitlist, waitlistMail, reminders, flush, ics, icsFeed, queue, purge, pending: () => num(db.prepare("SELECT COUNT(*) c FROM outbox WHERE status='pending'").get().c) };
 }
 module.exports = { make };
