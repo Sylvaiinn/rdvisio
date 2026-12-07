@@ -150,7 +150,9 @@ function form() {
     h("div", { class: "form-grid" },
       h("div", {}, h("label", { for: "bk-name" }, t("form.name")), h("input", { id: "bk-name", name: "name", required: true, minLength: 2, maxLength: 120, autocomplete: "name" })),
       h("div", {}, h("label", { for: "bk-email" }, t("form.email")), h("input", { id: "bk-email", name: "email", type: "email", required: true, autocomplete: "email" })),
-      h("div", { class: "full" }, h("label", { for: "bk-phone" }, opt(t("form.phone"), s.require_phone)), h("input", { id: "bk-phone", name: "phone", type: "tel", required: s.require_phone, autocomplete: "tel" })),
+      h("div", { class: "full" }, h("label", { for: "bk-phone" }, opt(t("form.phone"), s.require_phone)), h("input", { id: "bk-phone", name: "phone", type: "tel", required: s.require_phone, autocomplete: "tel" }),
+        CFG.sms ? h("label", { class: "sms-consent", style: "font-weight:400;display:flex;align-items:flex-start;margin-top:8px" }, h("input", { type: "checkbox", name: "sms_consent", id: "bk-sms" }), t("form.sms_consent", { appointment: CFG.vocab.appointment })) : null,
+        CFG.sms ? h("div", { class: "muted small" }, t("form.sms_hint")) : null),
       s.questions.map((q) => h("div", { class: "full" }, h("label", { for: "q-" + q.id }, opt(q.label, q.required)),
         q.type === "textarea" ? h("textarea", { id: "q-" + q.id, name: "q_" + q.id, required: q.required, maxLength: 1000 })
           : q.type === "select" ? h("select", { id: "q-" + q.id, name: "q_" + q.id, required: q.required }, h("option", { value: "" }, "—"), (q.options || []).map((o) => h("option", {}, o)))
@@ -167,7 +169,7 @@ async function submit(e) {
   const answers = {}; for (const q of S.svc.questions) answers[q.id] = d.get("q_" + q.id) || "";
   btn.disabled = true;
   try {
-    const r = await api("POST", "/api/public/bookings", { slug: S.svc.slug, start: S.slot.start, name: d.get("name"), email: d.get("email"), phone: d.get("phone"), notes: d.get("notes"), answers, seats: +d.get("seats") || 1, offer: OFFER || undefined, website: d.get("website"), lang: I18N.lang, client_tz: showMyTz() ? MYTZ : undefined, ticket: CFG.ticket });
+    const r = await api("POST", "/api/public/bookings", { slug: S.svc.slug, start: S.slot.start, name: d.get("name"), email: d.get("email"), phone: d.get("phone"), sms_consent: CFG.sms ? d.get("sms_consent") === "on" : undefined, notes: d.get("notes"), answers, seats: +d.get("seats") || 1, offer: OFFER || undefined, website: d.get("website"), lang: I18N.lang, client_tz: showMyTz() ? MYTZ : undefined, ticket: CFG.ticket });
     MONTHS_CACHE.clear(); done(r);
   } catch (err) {
     mount($("#bk-err"), notice(err.message)); btn.disabled = false;

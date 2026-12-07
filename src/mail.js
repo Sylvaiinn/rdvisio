@@ -128,6 +128,7 @@ function make(app) {
 
   function bookingConfirmation(b, token) {
     send(b.email, compose("confirmation", b, { token }), "confirmation", { ics: ics(b) });
+    app.sms.notify("confirmation", b, { token });
     const n = settings.get("notify_email");
     if (n) {
       const lang = L.defLang(), v = L.vocab(lang);
@@ -138,6 +139,7 @@ function make(app) {
     const lang = langOf(b), reason = b.cancel_reason || "";
     // réservation jamais payée : le client n'a reçu aucune invitation, donc pas d'annulation d'agenda
     send(b.email, compose("cancellation", b, { extra: reason ? { reason, reason_line: I.t(lang, "mail.reason_line", { reason }) } : {} }), "cancellation", unpaid ? {} : { ics: ics(b, "CANCEL") });
+    if (!unpaid) app.sms.notify("cancellation", b);
     const n = settings.get("notify_email");
     if (n && byClient) { const dl = L.defLang(), v = L.vocab(dl); send(n, plain(dl, I.t(dl, "mail.staff_cancel.subject", { name: b.name }), [I.t(dl, "mail.staff_cancel.body", { name: b.name, appointment: v.appointment, date_time: when(dl, b.start) })]), "notification"); }
   }
@@ -149,6 +151,7 @@ function make(app) {
   function bookingMoved(b, token, { unpaid = false } = {}) {
     if (unpaid) return send(b.email, compose("moved", withoutVisio(b), { token, unpaid: true }), "moved");
     send(b.email, compose("moved", b, { token }), "moved", { ics: ics(b) });
+    app.sms.notify("moved", b, { token });
   }
   const withoutVisio = (b) => ({ ...b, visio_url: "" });
   /** Valeurs des jetons de paiement pour une réservation en attente (instruction : texte du service, sinon texte par défaut). */
@@ -202,6 +205,7 @@ function make(app) {
         if (hours.some((x) => x < h && raw.start_ts <= now + x * 3600000)) continue;
         const b = app.bookings.view(raw);
         send(b.email, compose("reminder", b), "reminder");
+        app.sms.notify("reminder", b);
       }
     }
   }

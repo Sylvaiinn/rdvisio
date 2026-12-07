@@ -36,6 +36,7 @@ const DEFAULTS = {
   payment_expiry_min: 60,     // minutes avant libération d'un créneau « en attente de paiement » (0 = jamais)
   busy_allow_private: false,  // autoriser les URL privées / HTTP (réseau local)
   update_check: false,        // vérifier les nouvelles versions sur GitHub (aucun appel sortant tant que faux)
+  sms_enabled: false,         // messages courts par webhook sortant générique (désactivé par défaut)
 };
 const VALIDATE = {
   brand_name: (v) => typeof v === "string" && v.length <= 80,
@@ -73,6 +74,7 @@ const VALIDATE = {
   update_check: (v) => typeof v === "boolean",
   payment_enabled: (v) => typeof v === "boolean",
   payment_expiry_min: (v) => Number.isInteger(v) && v >= 0 && v <= 10080,
+  sms_enabled: (v) => typeof v === "boolean",
 };
 function make(db) {
   const get = db.prepare("SELECT value FROM settings WHERE key=?");

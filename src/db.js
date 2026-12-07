@@ -152,6 +152,14 @@ ALTER TABLE bookings ADD COLUMN paid_at INTEGER;
 ALTER TABLE bookings ADD COLUMN payment_expires_at INTEGER;
 ALTER TABLE bookings ADD COLUMN token_enc TEXT;
 CREATE INDEX bookings_pay ON bookings(status, payment_expires_at);
+ALTER TABLE bookings ADD COLUMN sms_consent INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE sms_queue(
+  id INTEGER PRIMARY KEY, ref TEXT NOT NULL, event TEXT NOT NULL, payload_enc TEXT,
+  status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0, http_code INTEGER, error TEXT,
+  next_at INTEGER NOT NULL, created_at INTEGER NOT NULL
+);
+CREATE INDEX sms_queue_state ON sms_queue(status, next_at);
+CREATE INDEX sms_queue_ref ON sms_queue(ref);
 `,
 ];
 

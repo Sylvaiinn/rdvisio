@@ -10,12 +10,13 @@ function make(app) {
   const lc = (e) => String(e || "").trim().toLowerCase();
 
   /* ---------- briques ---------- */
-  const anonymizeRow = (id, now) => db.prepare("UPDATE bookings SET name='Anonymisé', email='', phone='', notes='', answers='{}', ip=NULL, visio_url='', cancel_reason='', token_enc=NULL, token_hash=?, anonymized_at=?, updated_at=? WHERE id=?")
+  const anonymizeRow = (id, now) => db.prepare("UPDATE bookings SET name='Anonymisé', email='', phone='', sms_consent=0, notes='', answers='{}', ip=NULL, visio_url='', cancel_reason='', token_enc=NULL, token_hash=?, anonymized_at=?, updated_at=? WHERE id=?")
     .run(U.sha256("anon:" + U.rand(24)), now, now, id);
 
   /** Supprime les courriels (file/archive) liés à des réservations (par référence) et, si `emails`, adressés à ces personnes. */
   function deleteMails({ refs = [], emails = [], before = null, onlySettled = false }) {
     let n = 0;
+    app.sms.forget(refs); // messages courts en file (numéro + texte chiffrés) et leur journal, par référence
     for (const ref of refs) n += num(db.prepare("DELETE FROM outbox WHERE instr(body, ?) > 0").run("Référence : " + ref).changes);
     for (const e of emails) {
       if (!e) continue;
