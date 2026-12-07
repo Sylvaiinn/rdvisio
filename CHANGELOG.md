@@ -1,7 +1,17 @@
 # Changelog
 
-## [Non publié]
+## [1.6.1]
 
+- À propos : un seul bouton pour activer ou désactiver la vérification, « Aucune release publiée » n'est plus présenté comme une erreur, ligne finale du tableau corrigée.
+- Services : un avertissement indique où activer le paiement par lien (Personnalisation › Paiement par lien externe).
+- Publication : workflows compatibles avec un dépôt SHA-256 (le code est récupéré par `git clone`).
+
+## [1.6.0]
+
+- Acompte par lien externe (réservation « en attente de paiement », expiration, confirmation manuelle ou webhook signé).
+- Messages courts par webhook générique, avec consentement du client.
+- Menu d'administration regroupé en sous-onglets.
+- Réservation : les créneaux pris ne s'affichent plus ; la liste d'attente n'apparaît que si le jour est complet.
 - Mise à jour : page admin « À propos » (version, schéma, démarrage, notes de version), indicateur de nouvelle version, bouton « Mettre à jour » via un service de l'hôte (scripts/updater). Vérification de version désactivée par défaut (réglage `update_check`, variables `UPDATE_REPO` et `RDV_UPDATER_DIR`).
 - Publication : workflow `release.yml` (image GHCR + release GitHub).
 

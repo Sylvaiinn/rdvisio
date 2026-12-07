@@ -45,9 +45,11 @@ jobs:
           provenance: false
       - name: Notes de version (section du CHANGELOG)
         run: |
-          v="${GITHUB_REF_NAME#v}"
-          awk -v v="$v" '$0 ~ "^## \\[?"v"\\]?([ ]|$)" {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
-          [ -s notes.md ] || echo "Version $v." > notes.md
+          node -e "
+            const v = process.env.GITHUB_REF_NAME.replace(/^v/, '');
+            const t = require('fs').readFileSync('CHANGELOG.md', 'utf8').split(/^## /m).find((b) => b.startsWith('[' + v + ']') || b.startsWith(v + ' '));
+            require('fs').writeFileSync('notes.md', t ? t.split('\\n').slice(1).join('\\n').trim() : 'Version ' + v + '.');
+          "
       - uses: softprops/action-gh-release@v2
         with:
           body_path: notes.md
