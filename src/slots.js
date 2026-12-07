@@ -1,8 +1,10 @@
 "use strict";
 const U = require("./util");
+const P = require("./policies");
 const MIN = 60000;
 
 function make(db, settings) {
+  const closures = require("./closures").make(db, settings);
   const qRes = db.prepare("SELECT r.* FROM resources r WHERE r.active=1 AND (EXISTS(SELECT 1 FROM service_resources sr WHERE sr.service_id=? AND sr.resource_id=r.id) OR NOT EXISTS(SELECT 1 FROM service_resources WHERE service_id=?)) ORDER BY r.position, r.id");
   const qAvail = db.prepare("SELECT weekday,start_min,end_min FROM availability WHERE resource_id=?");
   const qExc = db.prepare("SELECT resource_id,start_ts,end_ts FROM exceptions WHERE end_ts > ? AND start_ts < ?");
@@ -21,7 +23,7 @@ function make(db, settings) {
     if (!resources.length) return [];
     const dur = service.duration_min * MIN;
     const step = Math.max(service.step_min || service.duration_min, 5) * MIN;
-    const earliest = opts.ignoreNotice ? 0 : now + service.min_notice_min * MIN;
+    const earliest = opts.ignoreNotice ? 0 : now + P.noticeMin(service) * MIN;
     const latest = opts.ignoreNotice ? Infinity : now + service.max_days_ahead * 864e5;
     const rangeStart = U.zonedToUtc(f.y, f.m, f.d, 0, 0, tz);
     const l = U.addDays(f, days);
@@ -29,11 +31,13 @@ function make(db, settings) {
     const lo = rangeStart - 864e5, hi = rangeEnd + 864e5;
     const exc = qExc.all(lo, hi);
     const books = qBook.all(lo, hi).filter((b) => opts.ignoreBooking !== b.id);
+    const closed = closures.closedSet(f, days);
     const out = new Map();
     for (const r of resources) {
       const rules = qAvail.all(r.id);
       for (let i = 0; i < days; i++) {
         const day = U.addDays(f, i);
+        if (closed.has(U.dateStr(day))) continue; // fermeture / férié : aucun créneau proposé
         const wd = U.weekdayOf(day);
         for (const rule of rules.filter((x) => x.weekday === wd)) {
           // heures murales converties jour par jour : absorbe les changements d'heure
@@ -94,6 +98,6 @@ function make(db, settings) {
     return null;
   }
 
-  return { getSlots, check, resourcesFor };
+  return { getSlots, check, resourcesFor, closures };
 }
 module.exports = { make };

@@ -1,6 +1,7 @@
 "use strict";
 const crypto = require("node:crypto");
 const U = require("./util");
+const P = require("./policies");
 const { tx, num } = require("./db");
 const MIN = 60000;
 const REF_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -27,7 +28,7 @@ function make(app) {
       id: b.id, ref: b.ref, status: b.status, start: b.start_ts, end: b.end_ts, name: b.name, email: b.email, phone: b.phone,
       notes: b.notes, answers: JSON.parse(b.answers || "{}"), resource_id: b.resource_id, visio_url: b.visio_url, source: b.source,
       created_at: b.created_at, updated_at: b.updated_at, sequence: b.seq || 0, cancel_reason: b.cancel_reason,
-      service: s ? { id: s.id, slug: s.slug, name: s.name, duration_min: s.duration_min, location: s.location, location_detail: s.location_detail, price_cents: s.price_cents, currency: s.currency } : null,
+      service: s ? { id: s.id, slug: s.slug, name: s.name, duration_min: s.duration_min, location: s.location, location_detail: s.location_detail, price_cents: s.price_cents, currency: s.currency, cancel_limit_hours: P.cancelLimitHours(s, settings) } : null,
       ...extra,
     };
   }
@@ -87,7 +88,7 @@ function make(app) {
     if (!b) throw new U.HttpError(404, "Rendez-vous introuvable.");
     if (b.status !== "confirmed") throw new U.HttpError(409, "Ce rendez-vous n'est plus actif.");
     if (opts.byClient) {
-      const limit = settings.get("cancel_limit_hours");
+      const limit = P.cancelLimitHours(getService.get(b.service_id), settings);
       if (limit && b.start_ts - Date.now() < limit * 3600000) throw new U.HttpError(403, `Annulation impossible moins de ${limit} h avant le rendez-vous. Contactez-nous.`);
     }
     db.prepare("UPDATE bookings SET status='cancelled', seq=seq+1, cancelled_at=?, cancel_reason=?, updated_at=? WHERE id=?").run(Date.now(), U.clean(reason, 300), Date.now(), id);
@@ -107,7 +108,7 @@ function make(app) {
     start = Math.floor(+start);
     if (!Number.isFinite(start)) throw new U.HttpError(400, "Créneau invalide.");
     if (opts.byClient) {
-      const limit = settings.get("cancel_limit_hours");
+      const limit = P.cancelLimitHours(service, settings);
       if (limit && b.start_ts - Date.now() < limit * 3600000) throw new U.HttpError(403, `Déplacement impossible moins de ${limit} h avant le rendez-vous.`);
     }
     tx(db, () => {

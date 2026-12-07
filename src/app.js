@@ -12,6 +12,7 @@ function build(overrides = {}) {
   app.hooks = require("./hooks").make(app);
   app.audit = require("./audit").make(db, cfg, { onEvent: (ev) => app.hooks.siem(ev) });
   app.slots = require("./slots").make(db, app.settings);
+  app.closures = app.slots.closures;
   app.mail = require("./mail").make(app);
   app.bookings = require("./bookings").make(app);
   app.rgpd = require("./rgpd").make(app);

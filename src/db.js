@@ -90,6 +90,15 @@ ALTER TABLE users ADD COLUMN manual_role INTEGER NOT NULL DEFAULT 0;
 `
 ALTER TABLE bookings ADD COLUMN seq INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE bookings ADD COLUMN anonymized_at INTEGER;
+ALTER TABLE services ADD COLUMN cancel_limit_hours INTEGER;
+ALTER TABLE services ADD COLUMN reminder_hours TEXT;
+ALTER TABLE services ADD COLUMN min_notice_hours INTEGER;
+CREATE TABLE annual_closures(
+  id INTEGER PRIMARY KEY, label TEXT NOT NULL,
+  start_month INTEGER NOT NULL CHECK(start_month BETWEEN 1 AND 12), start_day INTEGER NOT NULL CHECK(start_day BETWEEN 1 AND 31),
+  end_month INTEGER NOT NULL CHECK(end_month BETWEEN 1 AND 12), end_day INTEGER NOT NULL CHECK(end_day BETWEEN 1 AND 31),
+  active INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL
+);
 `,
 ];
 

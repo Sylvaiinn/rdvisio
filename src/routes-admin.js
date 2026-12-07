@@ -4,6 +4,8 @@ const U = require("./util");
 const { tx, num } = require("./db");
 const { TEMPLATES } = require("./templates");
 const { SCOPES } = require("./auth");
+const P = require("./policies");
+const Hol = require("./holidays");
 
 const LOCATIONS = ["onsite", "phone", "visio", "customer"];
 const VISIO = ["none", "link", "jitsi"];
@@ -152,7 +154,7 @@ function register(app, router) {
   });
 
   /* ---------- services ---------- */
-  const svcRow = (s) => ({ ...s, active: !!s.active, require_phone: !!s.require_phone, questions: JSON.parse(s.questions || "[]"), resource_ids: db.prepare("SELECT resource_id FROM service_resources WHERE service_id=?").all(s.id).map((r) => r.resource_id) });
+  const svcRow = (s) => ({ ...s, active: !!s.active, require_phone: !!s.require_phone, questions: JSON.parse(s.questions || "[]"), reminder_hours: P.parseReminders(s.reminder_hours), resource_ids: db.prepare("SELECT resource_id FROM service_resources WHERE service_id=?").all(s.id).map((r) => r.resource_id) });
   function svcData(b, cur = {}) {
     const o = {};
     const set = (k, v) => { o[k] = v; };
@@ -175,6 +177,7 @@ function register(app, router) {
     if (b.position !== undefined) set("position", int(b.position, 0, 10000, "Position"));
     if (b.require_phone !== undefined) set("require_phone", b.require_phone ? 1 : 0);
     if (b.color !== undefined) { if (!/^#[0-9a-fA-F]{6}$/.test(b.color)) throw new U.HttpError(400, "Couleur invalide."); set("color", b.color); }
+    Object.assign(o, P.validateServicePolicies(b));
     if (b.questions !== undefined) {
       if (!Array.isArray(b.questions) || b.questions.length > 10) throw new U.HttpError(400, "10 questions au plus.");
       set("questions", JSON.stringify(b.questions.map((q, i) => {
@@ -286,6 +289,66 @@ function register(app, router) {
     audit.log(ctx, "resource.deleted", { type: "resource", id: cur.id }, { name: cur.name });
     c.json(200, { deleted: true });
   });
+  /** Prévient par courriel (sans rien annuler) les clients dont le rendez-vous tombe sur une fermeture. */
+  function notifyClosure(conflicts, fallbackLabel = "") {
+    let n = 0;
+    for (const x of conflicts) { const v = bookings.getById(x.id); if (v) { app.mail.bookingClosureNotice(v, x.closure || fallbackLabel); n++; } }
+    return n;
+  }
+
+  /* ---------- fermetures : jours fériés et fermetures annuelles ---------- */
+  const closuresView = (year, preview) => {
+    const country = preview !== undefined && Hol.validCountry(preview) || preview === "" ? preview : settings.get("holiday_country"), reopened = new Set(settings.get("holiday_reopened"));
+    return {
+      country, countries: Hol.countries(), year,
+      holidays: country ? Hol.holidaysOnYear(country, year).map((h) => ({ ...h, closed: !reopened.has(h.id) })) : [],
+      reopened: [...reopened], annual: app.closures.listAnnual(),
+    };
+  };
+  const yearOf = (c) => { const y = parseInt(c.query.year); return y >= 1970 && y <= 2200 ? y : U.localParts(Date.now(), settings.get("tz")).y; };
+  const closureResult = (c, ctx, before, notify, extra = {}) => {
+    const conflicts = app.closures.newConflicts(before, app.closures.snapshot());
+    const notified = notify === true ? notifyClosure(conflicts) : 0;
+    return { ...closuresView(yearOf(c)), conflicts, conflict_count: conflicts.length, notified, ...extra };
+  };
+  router.get("/api/admin/closures", (c) => { A(c, "config:read"); c.json(200, closuresView(yearOf(c), c.query.country)); });
+  router.put("/api/admin/closures/holidays", (c) => {
+    const ctx = A(c, "config:write"); const b = c.body || {};
+    const before = app.closures.snapshot();
+    const country = b.country === undefined ? before.country : b.country;
+    const reopened = b.reopened === undefined ? [...before.reopened] : b.reopened;
+    tx(db, () => { settings.set("holiday_country", country); settings.set("holiday_reopened", reopened); });
+    const out = closureResult(c, ctx, before, b.notify);
+    audit.log(ctx, "closures.holidays", { type: "settings" }, { country, reopened: reopened.length, conflicts: out.conflict_count, notified: out.notified });
+    c.json(200, out);
+  });
+  router.post("/api/admin/closures/annual", (c) => {
+    const ctx = A(c, "config:write"); const b = c.body || {};
+    const d = app.closures.validAnnual(b), before = app.closures.snapshot();
+    if (app.closures.listAnnual().length >= 50) throw new U.HttpError(409, "50 fermetures annuelles au plus.");
+    const r = db.prepare("INSERT INTO annual_closures(label,start_month,start_day,end_month,end_day,active,created_at) VALUES(?,?,?,?,?,?,?)").run(d.label, d.start_month, d.start_day, d.end_month, d.end_day, b.active === false ? 0 : 1, Date.now());
+    const out = closureResult(c, ctx, before, b.notify, { id: num(r.lastInsertRowid) });
+    audit.log(ctx, "closures.annual_created", { type: "closure", id: num(r.lastInsertRowid) }, { ...d, conflicts: out.conflict_count, notified: out.notified });
+    c.json(201, out);
+  });
+  router.patch("/api/admin/closures/annual/:id", (c) => {
+    const ctx = A(c, "config:write"); const b = c.body || {};
+    const cur = db.prepare("SELECT * FROM annual_closures WHERE id=?").get(+c.params.id); if (!cur) throw new U.HttpError(404, "Fermeture introuvable.");
+    const before = app.closures.snapshot();
+    const d = app.closures.validAnnual({ ...cur, ...b });
+    const active = b.active === undefined ? cur.active : b.active ? 1 : 0;
+    db.prepare("UPDATE annual_closures SET label=?,start_month=?,start_day=?,end_month=?,end_day=?,active=? WHERE id=?").run(d.label, d.start_month, d.start_day, d.end_month, d.end_day, active, cur.id);
+    const out = closureResult(c, ctx, before, b.notify);
+    audit.log(ctx, "closures.annual_updated", { type: "closure", id: cur.id }, { ...d, active: !!active, conflicts: out.conflict_count, notified: out.notified });
+    c.json(200, out);
+  });
+  router.delete("/api/admin/closures/annual/:id", (c) => {
+    const ctx = A(c, "config:write");
+    const cur = db.prepare("SELECT * FROM annual_closures WHERE id=?").get(+c.params.id); if (!cur) throw new U.HttpError(404, "Fermeture introuvable.");
+    db.prepare("DELETE FROM annual_closures WHERE id=?").run(cur.id);
+    audit.log(ctx, "closures.annual_deleted", { type: "closure", id: cur.id }, { label: cur.label });
+    c.json(200, { deleted: true });
+  });
   router.get("/api/admin/exceptions", (c) => { A(c, "config:read"); c.json(200, { items: db.prepare("SELECT * FROM exceptions WHERE end_ts > ? ORDER BY start_ts").all(Date.now() - 864e5) }); });
   router.post("/api/admin/exceptions", (c) => {
     const ctx = A(c, "bookings:write"); const b = c.body || {};
@@ -293,9 +356,10 @@ function register(app, router) {
     if (!Number.isFinite(s) || !Number.isFinite(e) || e <= s) throw new U.HttpError(400, "Période invalide.");
     const rid = b.resource_id ? +b.resource_id : null;
     const r = db.prepare("INSERT INTO exceptions(resource_id,start_ts,end_ts,reason) VALUES(?,?,?,?)").run(rid, s, e, U.clean(b.reason || "", 200));
-    const clash = num(db.prepare("SELECT COUNT(*) c FROM bookings WHERE status='confirmed' AND start_ts < ? AND end_ts > ? AND (? IS NULL OR resource_id=?)").get(e, s, rid, rid).c);
-    audit.log(ctx, "exception.created", { type: "exception", id: num(r.lastInsertRowid) }, { start: s, end: e, resource: rid });
-    c.json(201, { id: num(r.lastInsertRowid), conflicts: clash });
+    const conflicts = app.closures.conflictsForRange(s, e, rid);
+    const notified = b.notify === true ? notifyClosure(conflicts, U.clean(b.reason || "", 200)) : 0;
+    audit.log(ctx, "exception.created", { type: "exception", id: num(r.lastInsertRowid) }, { start: s, end: e, resource: rid, conflicts: conflicts.length, notified });
+    c.json(201, { id: num(r.lastInsertRowid), conflict_count: conflicts.length, conflicts, notified });
   });
   router.delete("/api/admin/exceptions/:id", (c) => {
     const ctx = A(c, "bookings:write");

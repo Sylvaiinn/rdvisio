@@ -77,6 +77,7 @@ function infoPanel() {
       h("span", {}, icon(LOCICON[s.location] || "pin"), LOC[s.location] + (s.location_detail ? " — " + s.location_detail : "")), s.visio ? h("span", {}, icon("video"), "Lien de visioconférence fourni") : null,
       s.capacity > 1 ? h("span", {}, icon("users"), `${s.capacity} places par session`) : null),
     s.description ? h("p", { class: "desc" }, s.description) : null,
+    h("p", { class: "muted small" }, s.cancel_limit_hours ? `Annulation ou report possibles jusqu'à ${s.cancel_limit_hours} h avant le ${CFG.vocab.appointment}.` : `Annulation ou report possibles à tout moment.`, s.notice_hours >= 1 ? ` Réservation au moins ${s.notice_hours} h à l'avance.` : ""),
     h("div", { class: "steps", "aria-hidden": "true" }, [1, 2, 3].map((i) => h("i", { class: i <= S.step ? "on" : "" }))));
 }
 function render() {

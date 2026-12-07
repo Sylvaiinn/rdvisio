@@ -25,6 +25,8 @@ const DEFAULTS = {
   rgpd_ip_days: 0,            // purge de l'IP des réservations après N jours (0 = jamais)
   rgpd_waitlist_days: 0,      // purge de la liste d'attente après N jours (0 = jamais)
   rgpd_self_erase: false,     // lien « supprimer mes données » sur la page de gestion
+  holiday_country: "",       // code pays de la liste intégrée (vide = aucun férié)
+  holiday_reopened: [],       // identifiants de fériés laissés ouverts
 };
 const VALIDATE = {
   brand_name: (v) => typeof v === "string" && v.length <= 80,
@@ -51,6 +53,8 @@ const VALIDATE = {
   rgpd_ip_days: (v) => v === 0 || (Number.isInteger(v) && v >= 1 && v <= 3650),
   rgpd_waitlist_days: (v) => v === 0 || (Number.isInteger(v) && v >= 1 && v <= 3650),
   rgpd_self_erase: (v) => typeof v === "boolean",
+  holiday_country: (v) => typeof v === "string" && (v === "" || require("./holidays").validCountry(v)),
+  holiday_reopened: (v) => Array.isArray(v) && v.length <= 200 && v.every((x) => typeof x === "string" && /^[a-z0-9-]{1,40}$/.test(x)),
 };
 function make(db) {
   const get = db.prepare("SELECT value FROM settings WHERE key=?");
