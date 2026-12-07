@@ -10,6 +10,10 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    # Dépôt en sha256 : sans ce réglage, actions/checkout initialise un dépôt sha1 et échoue
+    # (« couldn't find remote ref <sha256 du commit> »).
+    env:
+      GIT_DEFAULT_HASH: sha256
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
