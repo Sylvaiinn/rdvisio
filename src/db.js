@@ -84,6 +84,9 @@ CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `
 ALTER TABLE users ADD COLUMN recovery TEXT;
 `,
+`
+ALTER TABLE users ADD COLUMN manual_role INTEGER NOT NULL DEFAULT 0;
+`,
 ];
 
 function open(file) {

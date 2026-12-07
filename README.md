@@ -48,6 +48,8 @@ Tout se règle dans **Administration → Accès**, sans toucher au `.env`.
 3. **Tester la configuration** vérifie la découverte OpenID et les points de terminaison ; le secret n'est validé que par une vraie connexion (fenêtre privée).
 4. Réglages communs : accepter les adresses e-mail non vérifiées par le fournisseur (utile avec Authentik), exiger la double authentification du fournisseur.
 
+5. **Inviter quelqu'un** : dans **Équipe → Ajouter ou inviter**, laissez le mot de passe vide. La personne se connecte avec SSO ou Google ; son adresse doit être confirmée par le fournisseur. Le rôle choisi s'applique et reste géré dans Équipe.
+
 Le compte local reste toujours utilisable pour dépanner.
 
 ## Configuration
@@ -105,7 +107,7 @@ Webhooks : `booking.created`, `booking.cancelled`, `booking.moved`, `booking.sta
 
 ```bash
 node --version      # 22.13 ou plus (node:sqlite)
-npm test            # 34 tests : moteur de créneaux, fuseaux, auth, TOTP, MCP, webhooks, sauvegarde
+npm test            # 35 tests : moteur de créneaux, fuseaux, auth, TOTP, MCP, webhooks, sauvegarde
 DATA_DIR=./data PORT=3000 node src/server.js
 ```
 

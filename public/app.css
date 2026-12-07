@@ -205,3 +205,9 @@ main.login .btn.big{width:100%;margin-bottom:8px}
 .checks li.ok b{color:var(--ok)}.checks li.ko b{color:var(--bad)}
 .card .bar{margin-bottom:12px}
 code{word-break:break-all}
+.providers{display:flex;justify-content:center;gap:12px;margin:18px 0 0}
+.pbtn{width:64px;height:64px;display:grid;place-items:center;border:1px solid var(--line);border-radius:var(--r-card);background:var(--surface);color:var(--fg)}
+.pbtn:hover{background:var(--hover);border-color:var(--line-strong)}
+.pbtn .ico{width:24px;height:24px}.plogo{width:24px;height:24px}
+.or{margin:18px 0 4px}
+main.login .login-head{text-align:center}main.login .login-head .logo{margin:0 auto;display:block}

@@ -185,3 +185,48 @@ test("SSO Google : domaines autorisés, e-mail vérifié obligatoire, jamais adm
     assert.equal((await t.api("DELETE", "/api/admin/sso/google", undefined, A)).json.google.source, null);
   } finally { idps.restore(); await t.stop(); }
 });
+
+test("Invitation : compte sans mot de passe, ouvert par un fournisseur qui confirme l'adresse", async () => {
+  const t = await boot(); const idps = fakeIdps();
+  try {
+    const s = await t.session(); const A = { cookie: s.cookie, csrf: s.csrf };
+    // sans fournisseur actif, une invitation n'aurait aucun sens
+    let r = await t.api("POST", "/api/admin/users", { name: "Hélène", email: "helene@example.org", role: "admin" }, A);
+    assert.equal(r.status, 400);
+    await t.api("PUT", "/api/admin/sso", { allow_unverified_email: true, oidc: { enabled: true, issuer: "https://idp.test", client_id: "cid", client_secret: "sec", staff_group: "rdv-staff" }, google: { enabled: true, client_id: "123-abc.apps.googleusercontent.com", client_secret: "g", domains: ["gmail.com"], default_role: "none" } }, A);
+    r = await t.api("POST", "/api/admin/users", { name: "Hélène", email: "helene@example.org", role: "admin" }, A);
+    assert.equal(r.status, 201); assert.equal(r.json.invited, true); assert.equal(r.json.role, "admin");
+    assert.equal((await t.api("POST", "/api/admin/login", { email: "helene@example.org", password: "n'importe-quoi-12345" })).status, 401, "pas de connexion locale sans mot de passe");
+    // adresse non vérifiée : refusée même si l'option générale tolère les autres
+    const claims = { sub: "h1", email: "helene@example.org", name: "Hélène", email_verified: false };
+    let l = await login(t, idps, "/auth/login", claims, { userinfo: { groups: [] } });
+    assert.match(l.to, /auth_error=email/);
+    assert.equal(t.app.db.prepare("SELECT oidc_sub FROM users WHERE email='helene@example.org'").get().oidc_sub, null);
+    // adresse vérifiée, aucun groupe : l'invitation suffit, le rôle choisi s'applique
+    l = await login(t, idps, "/auth/login", { ...claims, email_verified: true }, { userinfo: { groups: [] } });
+    assert.equal(l.to, "/admin");
+    const me = await t.api("GET", "/api/admin/me", undefined, { cookie: sid(l) });
+    assert.equal(me.json.user.role, "admin"); assert.equal(me.json.user.sso, true);
+    assert.ok(t.app.db.prepare("SELECT 1 FROM audit WHERE action='user.invite_accepted'").get());
+    // reconnexion : le rôle géré dans Équipe n'est pas écrasé par les groupes
+    l = await login(t, idps, "/auth/login", { ...claims, email_verified: true }, { userinfo: { groups: ["rdv-staff"] } });
+    assert.equal(t.app.db.prepare("SELECT role FROM users WHERE email='helene@example.org'").get().role, "admin");
+    // une autre identité ne peut pas reprendre une invitation déjà acceptée
+    l = await login(t, idps, "/auth/login", { ...claims, sub: "h2", email_verified: true }, { userinfo: { groups: ["rdv-staff"] } });
+    assert.match(l.to, /auth_error=exists/);
+    // désactivation = fin d'accès
+    const id = t.app.db.prepare("SELECT id FROM users WHERE email='helene@example.org'").get().id;
+    await t.api("PATCH", "/api/admin/users/" + id, { active: false }, A);
+    l = await login(t, idps, "/auth/login", { ...claims, email_verified: true }, { userinfo: { groups: ["rdv-staff"] } });
+    assert.match(l.to, /auth_error=disabled/);
+    // Google : invitation hors des domaines autorisés, rôle par défaut « aucun »
+    r = await t.api("POST", "/api/admin/users", { name: "Ivan", email: "ivan@autre.org", role: "staff" }, A);
+    assert.equal(r.status, 201);
+    l = await login(t, idps, "/auth/google/login", { sub: "i1", email: "ivan@autre.org", name: "Ivan", email_verified: true });
+    assert.equal(l.to, "/admin");
+    assert.equal(t.app.db.prepare("SELECT role,oidc_sub FROM users WHERE email='ivan@autre.org'").get().oidc_sub, "google:i1");
+    // la personne non invitée reste refusée
+    l = await login(t, idps, "/auth/google/login", { sub: "i2", email: "judith@autre.org", name: "Judith", email_verified: true });
+    assert.match(l.to, /auth_error=forbidden/);
+  } finally { idps.restore(); await t.stop(); }
+});

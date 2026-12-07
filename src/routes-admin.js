@@ -371,10 +371,13 @@ function register(app, router) {
     if (!U.validEmail(email) || name.length < 2) throw new U.HttpError(400, "Nom et e-mail valides requis.");
     if (!["owner", "admin", "staff"].includes(role)) throw new U.HttpError(400, "Rôle invalide.");
     if (role === "owner" && !isOwner(c)) throw new U.HttpError(403, "Seul un propriétaire peut créer un propriétaire.");
-    const pw = U.passwordProblem(b.password); if (pw) throw new U.HttpError(400, pw);
+    // Sans mot de passe, le compte est une invitation : la personne se connecte par un fournisseur qui confirme son adresse.
+    const invite = !b.password;
+    if (invite) { if (!app.sso.publicProviders().length) throw new U.HttpError(400, "Aucun mode de connexion externe n'est activé (page Accès) : saisissez un mot de passe initial."); }
+    else { const pw = U.passwordProblem(b.password); if (pw) throw new U.HttpError(400, pw); }
     if (db.prepare("SELECT 1 FROM users WHERE email=?").get(email)) throw new U.HttpError(409, "Cette adresse existe déjà.");
-    const r = db.prepare("INSERT INTO users(email,name,role,pw_hash,created_at) VALUES(?,?,?,?,?)").run(email, name, role, U.hashPassword(b.password), Date.now());
-    audit.log(ctx, "user.created", { type: "user", id: num(r.lastInsertRowid) }, { role });
+    const r = db.prepare("INSERT INTO users(email,name,role,pw_hash,manual_role,created_at) VALUES(?,?,?,?,?,?)").run(email, name, role, invite ? null : U.hashPassword(b.password), invite ? 1 : 0, Date.now());
+    audit.log(ctx, invite ? "user.invited" : "user.created", { type: "user", id: num(r.lastInsertRowid) }, { role });
     c.json(201, auth.pubUser(auth.userById.get(num(r.lastInsertRowid))));
   });
   router.patch("/api/admin/users/:id", (c) => {

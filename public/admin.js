@@ -19,6 +19,16 @@ const fd = (form) => Object.fromEntries(new FormData(form));
 const statusBadge = (s) => h("span", { class: "badge " + s }, STATUS[s] || s);
 
 /* ---------- connexion / installation ---------- */
+/* logos des fournisseurs : boutons carrés sans texte, comme sur BeNote (le nom reste dans l'infobulle et pour les lecteurs d'écran) */
+const GOOGLE_G = [["#FFC107", "M43.611 20.083H42V20H24v8h11.303c-1.649 4.657-6.08 8-11.303 8-6.627 0-12-5.373-12-12s5.373-12 12-12c3.059 0 5.842 1.154 7.961 3.039l5.657-5.657C34.046 6.053 29.268 4 24 4 12.955 4 4 12.955 4 24s8.955 20 20 20 20-8.955 20-20c0-1.341-.138-2.65-.389-3.917z"], ["#FF3D00", "M6.306 14.691l6.571 4.819C14.655 15.108 18.961 12 24 12c3.059 0 5.842 1.154 7.961 3.039l5.657-5.657C34.046 6.053 29.268 4 24 4 16.318 4 9.656 8.337 6.306 14.691z"], ["#4CAF50", "M24 44c5.166 0 9.86-1.977 13.409-5.192l-6.19-5.238C29.211 35.091 26.715 36 24 36c-5.202 0-9.619-3.317-11.283-7.946l-6.522 5.025C9.505 39.556 16.227 44 24 44z"], ["#1976D2", "M43.611 20.083H42V20H24v8h11.303c-.792 2.237-2.231 4.166-4.087 5.571.001-.001.002-.001.003-.002l6.19 5.238C36.971 39.205 44 34 44 24c0-1.341-.138-2.65-.389-3.917z"]];
+function providerLogo(id) {
+  if (id !== "google") return icon("users");
+  const NS = "http://www.w3.org/2000/svg", svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", "0 0 48 48"); svg.setAttribute("aria-hidden", "true"); svg.setAttribute("class", "plogo");
+  for (const [fill, d] of GOOGLE_G) { const p = document.createElementNS(NS, "path"); p.setAttribute("fill", fill); p.setAttribute("d", d); svg.append(p); }
+  return svg;
+}
+const providerRow = (list) => h("div", { class: "providers" }, list.map((p) => h("a", { class: "pbtn", href: p.url, title: "Continuer avec " + p.label, "aria-label": "Continuer avec " + p.label }, providerLogo(p.id))));
 const AUTH_ERRORS = {
   forbidden: "Accès refusé : ce compte n'est autorisé par aucun groupe ni domaine. Demandez à un administrateur de l'ouvrir.",
   state: "La session de connexion a expiré. Réessayez.",
@@ -67,13 +77,12 @@ function loginScreen(cfg) {
   }); } } },
     h("div", { class: "login-head" }, h("img", { src: "/static/logo.svg", alt: "", class: "logo" }), h("h1", {}, setup ? "Bienvenue sur Rdvisio" : cfg.name), h("p", { class: "muted" }, setup ? "Créez le compte propriétaire. Il pourra ensuite ajouter son équipe." : "Connectez-vous pour gérer vos rendez-vous.")),
     err ? notice(AUTH_ERRORS[err] || "Échec de la connexion.", "err") : null,
+    !setup && cfg.auth.providers.length ? [providerRow(cfg.auth.providers), h("div", { class: "or" }, h("span", {}, "ou avec un mot de passe"))] : null,
     setup ? [field("Nom de l'établissement", inp("brand_name", "", { maxLength: 80, placeholder: "Cabinet Dupont" })), field("Votre nom", inp("name", "", { required: true }))] : null,
     field("E-mail", inp("email", "", { type: "email", required: true, autocomplete: "username" })),
     field("Mot de passe", inp("password", "", { type: "password", required: true, autocomplete: setup ? "new-password" : "current-password", minLength: setup ? 12 : 1 }), setup ? "12 caractères minimum, lettres et chiffres." : null),
     !setup ? h("div", { class: "totp hidden" }, field("Code à deux facteurs", inp("totp", "", { inputMode: "numeric", autocomplete: "one-time-code", maxLength: 8 }))) : null,
-    h("div", { class: "mt" }, h("button", { class: "primary big", type: "submit" }, setup ? "Créer le compte" : "Se connecter")),
-    !setup && cfg.auth.providers.length ? h("div", { class: "or" }, h("span", {}, "ou")) : null,
-    !setup ? cfg.auth.providers.map((p) => h("a", { class: "btn big", href: p.url }, "Continuer avec " + p.label)) : null);
+    h("div", { class: "mt" }, h("button", { class: "primary big", type: "submit" }, setup ? "Créer le compte" : "Se connecter")));
   mount(root, h("main", { class: "card login" }, f));
   if (!setup && !cfg.auth.local) f.querySelectorAll("input,button[type=submit]").forEach((x) => x.disabled = true);
 }
@@ -397,18 +406,18 @@ async function accessPage(el) {
 /* ---------- équipe ---------- */
 async function teamPage(el) {
   const u = (await api("GET", "/api/admin/users")).items;
-  mount(el, h("div", { class: "bar" }, h("h1", {}, "Équipe"), h("button", { class: "primary", on: { click: () => userEditor() } }, "+ Ajouter un compte")),
-    h("div", { class: "card scroll" }, h("table", {}, h("thead", {}, h("tr", {}, ["Nom", "Rôle", "2FA", "Connexion", "Dernière connexion", ""].map((x) => h("th", {}, x)))), h("tbody", {}, u.map((x) => h("tr", {}, h("td", {}, x.name, h("div", { class: "muted small" }, x.email), x.active ? null : h("span", { class: "badge cancelled" }, "désactivé")), h("td", {}, ROLE[x.role]), h("td", {}, x.totp_enabled ? "✔" : "—"), h("td", {}, x.sso ? "SSO" : "Local"), h("td", {}, x.last_login ? fmtShortDay(x.last_login) : "—"), h("td", { class: "right" }, h("button", { class: "link", on: { click: () => userEditor(x) } }, "Modifier")))))),
+  mount(el, h("div", { class: "bar" }, h("h1", {}, "Équipe"), h("button", { class: "primary", on: { click: () => userEditor() } }, icon("plus"), "Ajouter ou inviter")),
+    h("div", { class: "card scroll" }, h("table", {}, h("thead", {}, h("tr", {}, ["Nom", "Rôle", "2FA", "Connexion", "Dernière connexion", ""].map((x) => h("th", {}, x)))), h("tbody", {}, u.map((x) => h("tr", {}, h("td", {}, x.name, h("div", { class: "muted small" }, x.email), x.active ? null : h("span", { class: "badge cancelled" }, "désactivé"), x.invited ? h("span", { class: "badge pending" }, "invité, pas encore connecté") : null), h("td", {}, ROLE[x.role]), h("td", {}, x.totp_enabled ? "✔" : "—"), h("td", {}, x.sso ? "SSO" : "Local"), h("td", {}, x.last_login ? fmtShortDay(x.last_login) : "—"), h("td", { class: "right" }, h("button", { class: "link", on: { click: () => userEditor(x) } }, "Modifier")))))),
     h("p", { class: "muted small" }, "Propriétaire et administrateur : tout. Équipe : rendez-vous et consultation de la configuration.")));
 }
 function userEditor(u = null) {
   const n = !u; u = u || { name: "", email: "", role: "staff", active: true };
   const roles = ME.role === "owner" ? [["staff", "Équipe"], ["admin", "Administrateur"], ["owner", "Propriétaire"]] : [["staff", "Équipe"], ["admin", "Administrateur"]];
-  const f = h("form", { on: { submit: (e) => e.preventDefault() } }, field("Nom", inp("name", u.name, { required: true })), field("E-mail", inp("email", u.email, { type: "email", required: true, disabled: !n })), field("Rôle", sel("role", roles, u.role)), n || !u.sso ? field(n ? "Mot de passe initial" : "Nouveau mot de passe (laisser vide pour conserver)", inp("password", "", { type: "password", autocomplete: "new-password" }), "12 caractères minimum, lettres et chiffres.") : null, n ? null : chk("active", u.active, "Compte actif"));
+  const f = h("form", { on: { submit: (e) => e.preventDefault() } }, field("Nom", inp("name", u.name, { required: true })), field("E-mail", inp("email", u.email, { type: "email", required: true, disabled: !n })), field("Rôle", sel("role", roles, u.role)), n || !u.sso ? field(n ? "Mot de passe initial (facultatif)" : "Nouveau mot de passe (laisser vide pour conserver)", inp("password", "", { type: "password", autocomplete: "new-password" }), n ? "Laissez vide pour inviter : la personne se connecte avec SSO ou Google, avec cette adresse, et le rôle choisi ici s'applique. Sinon 12 caractères minimum." : "12 caractères minimum, lettres et chiffres.") : null, n ? null : chk("active", u.active, "Compte actif"));
   const acts = [{ label: "Enregistrer", class: "primary", run: async () => { const d = fd(f); try { const body = { name: d.name, role: d.role }; if (d.password) body.password = d.password; if (n) { body.email = d.email; await api("POST", "/api/admin/users", body); } else { body.active = !!d.active; await api("PATCH", "/api/admin/users/" + u.id, body); } toast("Enregistré."); shell(); } catch (e) { toast(e.message, true); return false; } } }];
   if (!n && u.totp_enabled) acts.push({ label: "Réinitialiser la 2FA", run: async () => { try { await api("PATCH", "/api/admin/users/" + u.id, { reset_totp: true }); toast("2FA désactivée."); shell(); } catch (e) { toast(e.message, true); return false; } } });
   if (!n && u.id !== ME.id) acts.push({ label: "Supprimer", class: "danger", run: async () => { if (!confirm("Supprimer ce compte ?")) return false; try { await api("DELETE", "/api/admin/users/" + u.id); shell(); } catch (e) { toast(e.message, true); return false; } } });
-  modal(n ? "Nouveau compte" : u.name, f, acts);
+  modal(n ? "Nouveau compte ou invitation" : u.name, f, acts);
 }
 function showCodes(codes, after) {
   const d = modal("Codes de secours", h("div", {}, h("div", { class: "notice warn" }, icon("alert"), "Conservez-les maintenant dans un endroit sûr : ils ne seront plus jamais affichés."), h("pre", { class: "mono", style: "columns:2;font-size:1rem" }, codes.join("\n"))),

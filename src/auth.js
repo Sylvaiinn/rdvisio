@@ -22,7 +22,7 @@ function make(app) {
   const attempts = app.limiter;
 
   const userById = db.prepare("SELECT * FROM users WHERE id=?");
-  const pubUser = (u) => u && ({ id: u.id, email: u.email, name: u.name, role: u.role, totp_enabled: !!u.totp_enabled, active: !!u.active, sso: !!u.oidc_sub, last_login: u.last_login, created_at: u.created_at });
+  const pubUser = (u) => u && ({ id: u.id, email: u.email, name: u.name, role: u.role, totp_enabled: !!u.totp_enabled, active: !!u.active, sso: !!u.oidc_sub, invited: !u.pw_hash && !u.oidc_sub, last_login: u.last_login, created_at: u.created_at });
 
   function setCookie(c, value, maxAgeSec) {
     const parts = [`${cookieName}=${value}`, "Path=/", "HttpOnly", "SameSite=Lax", `Max-Age=${maxAgeSec}`];

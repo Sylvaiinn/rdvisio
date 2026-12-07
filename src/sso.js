@@ -171,33 +171,41 @@ function make(app) {
       const groups = [].concat(info[p.groupsClaim] || []);
       const role = roleFor(p, info, groups);
       const sub = String(claims.sub), key = id + ":" + sub;
-      const email0 = U.clean(info.email || "", 254).toLowerCase();
-      // Un compte déjà ouvert (lié, ou local à rattacher) n'a pas besoin du rôle par défaut du fournisseur Google :
-      // le domaine et le rôle par défaut ne gouvernent que la création de nouveaux comptes.
-      const known = db.prepare("SELECT 1 FROM users WHERE oidc_sub=?").get(key) || (U.validEmail(email0) && db.prepare("SELECT 1 FROM users WHERE email=?").get(email0));
-      if (role === "none" && !(id === "google" && known)) return fail("forbidden");
-      if (id === "google" ? info.email_verified !== true : (info.email_verified === false && !r.allow_unverified_email)) return fail("email");
-      if (id === "oidc" && r.require_provider_mfa && !(Array.isArray(claims.amr) && claims.amr.some((x) => MFA_AMR.includes(x)))) return fail("mfa");
+      const email = U.clean(info.email || "", 254).toLowerCase();
       let u = db.prepare("SELECT * FROM users WHERE oidc_sub=?").get(key);
       if (!u && id === "oidc") { u = db.prepare("SELECT * FROM users WHERE oidc_sub=?").get(sub); if (u) db.prepare("UPDATE users SET oidc_sub=? WHERE id=?").run(key, u.id); } // anciennes liaisons sans préfixe
-      const email = email0;
+      const local = !u && U.validEmail(email) ? db.prepare("SELECT * FROM users WHERE email=?").get(email) : null;
+      const invited = !!(local && local.active && !local.pw_hash && !local.oidc_sub);
+      // Rôle géré dans Équipe (compte invité, rattaché, ou créé via Google) : ni les groupes ni le rôle par défaut ne le gouvernent.
+      const managed = !!(u && (id === "google" || u.manual_role)) || invited || (id === "google" && !!local);
+      if (role === "none" && !managed) return fail("forbidden");
+      // une invitation ne s'accepte que sur une adresse confirmée par le fournisseur, même si l'option générale tolère les autres
+      if (id === "google" || invited ? info.email_verified !== true : (info.email_verified === false && !r.allow_unverified_email)) return fail("email");
+      if (id === "oidc" && r.require_provider_mfa && !(Array.isArray(claims.amr) && claims.amr.some((x) => MFA_AMR.includes(x)))) return fail("mfa");
       if (!u) {
         if (!U.validEmail(email)) return fail("email");
-        const local = db.prepare("SELECT * FROM users WHERE email=?").get(email);
         if (local) {
           if (!local.active) return fail("disabled");
-          if (local.oidc_sub || !local.pw_hash) return fail("exists");
-          // rattachement explicite : preuve par le mot de passe local (et la 2FA), jamais automatique
-          c.setHeaders["set-cookie"] = [clear, cookie("rdv_link", sign("link", { id, key, email, exp: Date.now() + 600000 }), "/api/admin", 600)];
-          return c.redirect("/admin?link=" + id);
+          if (invited) {
+            const done = db.prepare("UPDATE users SET oidc_sub=?, manual_role=1 WHERE id=? AND oidc_sub IS NULL AND pw_hash IS NULL").run(key, local.id);
+            if (!num(done.changes)) return fail("exists");
+            u = userById.get(local.id);
+            audit.log({ actorType: "user", actorId: u.id, label: u.email, ip: c.ip }, "user.invite_accepted", { type: "user", id: u.id }, { provider: id, role: u.role });
+          } else {
+            if (local.oidc_sub || !local.pw_hash) return fail("exists");
+            // rattachement explicite : preuve par le mot de passe local (et la 2FA), jamais automatique
+            c.setHeaders["set-cookie"] = [clear, cookie("rdv_link", sign("link", { id, key, email, exp: Date.now() + 600000 }), "/api/admin", 600)];
+            return c.redirect("/admin?link=" + id);
+          }
+        } else {
+          const ins = db.prepare("INSERT INTO users(email,name,role,oidc_sub,created_at) VALUES(?,?,?,?,?)").run(email, U.clean(info.name || email, 120), role, key, Date.now());
+          u = userById.get(num(ins.lastInsertRowid));
+          audit.log({ actorType: "system" }, "user.created", { type: "user", id: u.id }, { via: id, role });
         }
-        const ins = db.prepare("INSERT INTO users(email,name,role,oidc_sub,created_at) VALUES(?,?,?,?,?)").run(email, U.clean(info.name || email, 120), role, key, Date.now());
-        u = userById.get(num(ins.lastInsertRowid));
-        audit.log({ actorType: "system" }, "user.created", { type: "user", id: u.id }, { via: id, role });
       } else {
         if (!u.active) return fail("disabled");
-        // OIDC générique : l'IdP reste la source de vérité des rôles. Google : rôle fixé à la création, géré ensuite dans Équipe.
-        if (id === "oidc" && u.role !== "owner" && u.role !== role) db.prepare("UPDATE users SET role=? WHERE id=?").run(role, u.id);
+        // OpenID Connect : l'IdP reste la source de vérité des rôles, sauf pour les comptes dont le rôle est géré dans Équipe.
+        if (id === "oidc" && !u.manual_role && u.role !== "owner" && u.role !== role) db.prepare("UPDATE users SET role=? WHERE id=?").run(role, u.id);
         u = userById.get(u.id);
       }
       auth.createSession(c, u);
@@ -214,7 +222,7 @@ function make(app) {
     const b = c.body || {};
     const u = auth.checkLocal(c, { email: st.email, password: b.password, totp: b.totp });
     if (u.oidc_sub) throw new U.HttpError(409, "Ce compte est déjà rattaché à une identité.");
-    db.prepare("UPDATE users SET oidc_sub=? WHERE id=?").run(st.key, u.id);
+    db.prepare("UPDATE users SET oidc_sub=?, manual_role=1 WHERE id=?").run(st.key, u.id);
     audit.log({ actorType: "user", actorId: u.id, label: u.email, ip: c.ip }, "auth.sso_linked", { type: "user", id: u.id }, { provider: st.id });
     const csrf = auth.createSession(c, u);
     c.setHeaders["set-cookie"] = [c.setHeaders["set-cookie"], cookie("rdv_link", "", "/api/admin", 0)];
