@@ -37,7 +37,9 @@ rdv.example.org {
 | Interface | agenda hebdomadaire (clic pour créer), tableau de bord, calendrier mensuel côté client, thème clair/sombre automatique, police Inter embarquée (aucune ressource externe) |
 | Exploitation | journal d'audit (CSV, JSON, SIEM, sortie standard), conservation configurable, sauvegarde quotidienne chiffrée, export CSV |
 
-Hors périmètre de cette version : paiement en ligne (le prix est affiché seulement), SMS, traduction anglaise, synchronisation bidirectionnelle avec Google/Outlook (lecture seule via le flux iCal), multi-établissements, application mobile native.
+**Acompte / paiement par lien externe** (désactivé par défaut) : l'admin colle un lien de paiement https par service ; la réservation reste « en attente de paiement » (créneau libéré après un délai réglable) jusqu'au bouton « Marquer comme payé » ou à un webhook signé `POST /api/public/payment/confirm` (en-têtes `X-Payment-Timestamp` en secondes et `X-Payment-Signature` = HMAC-SHA256 hex de `<timestamp>.<corps>`, secret généré dans Réglages). L'application ne contient aucun code ni clé de fournisseur.
+
+Hors périmètre de cette version : traitement des paiements (aucun fournisseur intégré), SMS, traduction anglaise, synchronisation bidirectionnelle avec Google/Outlook (lecture seule via le flux iCal), multi-établissements, application mobile native.
 
 ## Connexion par SSO ou Google
 

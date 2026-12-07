@@ -16,6 +16,7 @@ function register(app, router) {
     location: s.location, location_detail: s.location_detail, visio: s.visio_mode !== "none", capacity: s.capacity, max_seats: Math.max(1, Math.min(s.max_seats || 1, s.capacity || 1)), require_phone: !!s.require_phone,
     questions: JSON.parse(s.questions || "[]"), color: s.color, max_days_ahead: s.max_days_ahead,
     cancel_limit_hours: P.cancelLimitHours(s, settings), notice_hours: Math.ceil(P.noticeMin(s) / 60),
+    payment: app.payment.payable(s) ? { deposit_cents: s.deposit_cents || 0 } : null, // le lien lui-même n'est montré qu'après la réservation
   });
   const serviceBySlug = (slug) => {
     const s = db.prepare("SELECT * FROM services WHERE slug=? AND active=1").get(slug);
@@ -98,8 +99,8 @@ function register(app, router) {
     const sv = db.prepare("SELECT * FROM services WHERE id=?").get(v.service.id);
     const lim = P.cancelLimitHours(sv, settings);
     return {
-      ref: v.ref, lang: v.lang, client_tz: v.client_tz, status: v.status, start: v.start, end: v.end, seats: v.seats, total_cents: v.total_cents, name: v.name, email: v.email, phone: v.phone, visio_url: v.visio_url, service: v.service,
-      can_modify: v.status === "confirmed" && v.start > Date.now() && (!lim || v.start - Date.now() >= lim * 3600000), cancel_limit_hours: lim,
+      ref: v.ref, lang: v.lang, client_tz: v.client_tz, status: v.status, start: v.start, end: v.end, seats: v.seats, total_cents: v.total_cents, name: v.name, email: v.email, phone: v.phone, visio_url: v.status === "pending_payment" ? "" : v.visio_url, service: v.service, paid_at: v.paid_at, payment: app.payment.clientView(v, sv),
+      can_modify: (v.status === "confirmed" || v.status === "pending_payment") && v.start > Date.now() && (!lim || v.start - Date.now() >= lim * 3600000), cancel_limit_hours: lim,
     };
   }
   function byToken(c) {
@@ -135,6 +136,7 @@ function register(app, router) {
   });
   router.get("/booking/:token/ics", (c) => {
     const raw = byToken(c);
+    if (raw.status === "pending_payment") throw new U.HttpError(409, "err.ics_unpaid"); // l'invitation n'existe qu'une fois payé
     const body = app.mail.ics(bookings.view(raw));
     c.text(200, body, `text/calendar; charset=utf-8; method=${/^METHOD:(\w+)/m.exec(body)[1]}`, { "content-disposition": 'attachment; filename="' + I.t(c.lang, "mail.ics.filename") + '"' });
   });

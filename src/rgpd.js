@@ -10,7 +10,7 @@ function make(app) {
   const lc = (e) => String(e || "").trim().toLowerCase();
 
   /* ---------- briques ---------- */
-  const anonymizeRow = (id, now) => db.prepare("UPDATE bookings SET name='Anonymisé', email='', phone='', notes='', answers='{}', ip=NULL, visio_url='', cancel_reason='', token_hash=?, anonymized_at=?, updated_at=? WHERE id=?")
+  const anonymizeRow = (id, now) => db.prepare("UPDATE bookings SET name='Anonymisé', email='', phone='', notes='', answers='{}', ip=NULL, visio_url='', cancel_reason='', token_enc=NULL, token_hash=?, anonymized_at=?, updated_at=? WHERE id=?")
     .run(U.sha256("anon:" + U.rand(24)), now, now, id);
 
   /** Supprime les courriels (file/archive) liés à des réservations (par référence) et, si `emails`, adressés à ces personnes. */
@@ -78,11 +78,11 @@ function make(app) {
     const waitlist = db.prepare("SELECT w.*, s.name service_name FROM waitlist w LEFT JOIN services s ON s.id=w.service_id WHERE w.email=? COLLATE NOCASE ORDER BY w.id").all(email);
     const refs = bookings.map((b) => b.ref);
     const mails = db.prepare("SELECT * FROM outbox ORDER BY id").all().filter((m) => lc(m.to_addr) === email || m.body.toLowerCase().includes(email) || m.subject.toLowerCase().includes(email) || refs.some((r) => m.body.includes("Référence : " + r)));
-    const upcoming = bookings.filter((b) => b.status === "confirmed" && b.end_ts > now);
+    const upcoming = bookings.filter((b) => (b.status === "confirmed" || b.status === "pending_payment") && b.end_ts > now);
     return { email, bookings, waitlist, mails, upcoming };
   }
   const brief = (p) => ({ email: p.email, bookings: p.bookings.length, upcoming: p.upcoming.length, waitlist: p.waitlist.length, mails: p.mails.length,
-    items: p.bookings.map((b) => ({ id: b.id, ref: b.ref, status: b.status, start: b.start_ts, service: (db.prepare("SELECT name FROM services WHERE id=?").get(b.service_id) || {}).name || null, upcoming: b.status === "confirmed" && b.end_ts > Date.now() })) });
+    items: p.bookings.map((b) => ({ id: b.id, ref: b.ref, status: b.status, start: b.start_ts, service: (db.prepare("SELECT name FROM services WHERE id=?").get(b.service_id) || {}).name || null, upcoming: (b.status === "confirmed" || b.status === "pending_payment") && b.end_ts > Date.now() })) });
 
   function exportPerson(email) {
     const p = person(email);

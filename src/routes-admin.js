@@ -197,6 +197,10 @@ function register(app, router) {
     if (b.position !== undefined) set("position", int(b.position, 0, 10000, "Position"));
     if (b.require_phone !== undefined) set("require_phone", b.require_phone ? 1 : 0);
     if (b.color !== undefined) { if (!/^#[0-9a-fA-F]{6}$/.test(b.color)) throw new U.HttpError(400, "Couleur invalide."); set("color", b.color); }
+    if (b.payment_url !== undefined) { const u = typeof b.payment_url === "string" ? b.payment_url.trim() : b.payment_url; if (u !== "" && !app.payment.validUrl(u)) throw new U.HttpError(400, "err.pay_url_https"); set("payment_url", u); }
+    if (b.payment_note !== undefined) set("payment_note", U.clean(b.payment_note, 1000));
+    if (b.deposit_cents !== undefined) set("deposit_cents", int(b.deposit_cents, 0, 10000000, "Acompte"));
+    { const price = o.price_cents ?? cur.price_cents ?? 0, dep = o.deposit_cents ?? cur.deposit_cents ?? 0; if (price > 0 && dep > price) throw new U.HttpError(400, "err.pay_deposit_gt_price"); }
     Object.assign(o, P.validateServicePolicies(b));
     if (b.reminder_tpl !== undefined) o.reminder_tpl = cleanTplMap(b.reminder_tpl);
     if (b.questions !== undefined) {
@@ -306,7 +310,7 @@ function register(app, router) {
     const ctx = A(c, "config:write");
     const cur = db.prepare("SELECT * FROM resources WHERE id=?").get(+c.params.id); if (!cur) throw new U.HttpError(404, "Ressource introuvable.");
     if (num(db.prepare("SELECT COUNT(*) c FROM resources WHERE active=1").get().c) <= 1 && cur.active) throw new U.HttpError(409, "Gardez au moins une ressource active.");
-    if (num(db.prepare("SELECT COUNT(*) c FROM bookings b WHERE (b.resource_id=? OR EXISTS(SELECT 1 FROM booking_resources br WHERE br.booking_id=b.id AND br.resource_id=?)) AND b.status='confirmed' AND b.start_ts>?").get(cur.id, cur.id, Date.now()).c)) throw new U.HttpError(409, "Des rendez-vous à venir utilisent cette ressource.");
+    if (num(db.prepare("SELECT COUNT(*) c FROM bookings b WHERE (b.resource_id=? OR EXISTS(SELECT 1 FROM booking_resources br WHERE br.booking_id=b.id AND br.resource_id=?)) AND b.status IN ('confirmed','pending_payment') AND b.start_ts>?").get(cur.id, cur.id, Date.now()).c)) throw new U.HttpError(409, "Des rendez-vous à venir utilisent cette ressource.");
     db.prepare("DELETE FROM resources WHERE id=?").run(cur.id);
     audit.log(ctx, "resource.deleted", { type: "resource", id: cur.id }, { name: cur.name });
     c.json(200, { deleted: true });
@@ -570,7 +574,7 @@ function register(app, router) {
   /* ---------- webhooks ---------- */
   router.get("/api/admin/webhooks", (c) => {
     A(c, "config:write");
-    c.json(200, { enabled: cfg.webhooks, items: db.prepare("SELECT id,url,events,active,failures,created_at FROM webhooks ORDER BY id").all().map((w) => ({ ...w, active: !!w.active })), events: ["booking.created", "booking.cancelled", "booking.moved", "booking.status", "ping"] });
+    c.json(200, { enabled: cfg.webhooks, items: db.prepare("SELECT id,url,events,active,failures,created_at FROM webhooks ORDER BY id").all().map((w) => ({ ...w, active: !!w.active })), events: ["booking.created", "booking.cancelled", "booking.moved", "booking.status", "booking.paid", "ping"] });
   });
   router.post("/api/admin/webhooks", (c) => {
     const ctx = A(c, "config:write"); const b = c.body || {};
@@ -665,6 +669,25 @@ function register(app, router) {
       audit.log(ctx, "smtp.test", {}, { to, ok: true }); c.json(200, { ok: true, to });
     } catch (e) { audit.log(ctx, "smtp.test", {}, { to, ok: false }); c.json(200, { ok: false, error: String(e.message).slice(0, 300) }); }
   });
+  /* ---------- paiement par lien externe ---------- */
+  router.post("/api/admin/bookings/:id/paid", (c) => {
+    const ctx = A(c, "bookings:write"); const b = ownBooking(c, c.params.id);
+    c.json(200, app.payment.markPaid(ctx, b.id, { via: c.token ? "api" : "admin" }).booking);
+  });
+  const payStatus = () => ({ enabled: settings.get("payment_enabled"), expiry_min: settings.get("payment_expiry_min"), webhook: { configured: app.payment.hasSecret(), active: app.payment.webhookEnabled(), url: `${cfg.publicUrl}/api/public/payment/confirm` } });
+  router.get("/api/admin/payment", (c) => { A(c, "config:read"); c.json(200, payStatus()); });
+  // le secret n'est affiché qu'une fois, à la génération (stocké chiffré, jamais relu)
+  router.post("/api/admin/payment/secret", (c) => {
+    const ctx = A(c, "config:write"); sessionOnly(c);
+    const secret = app.payment.generateSecret();
+    audit.log(ctx, "payment.secret_generated", { type: "settings" });
+    c.json(200, { secret, ...payStatus() });
+  });
+  router.delete("/api/admin/payment/secret", (c) => {
+    const ctx = A(c, "config:write"); sessionOnly(c);
+    app.payment.revokeSecret(); audit.log(ctx, "payment.secret_revoked", { type: "settings" });
+    c.json(200, payStatus());
+  });
   router.get("/api/admin/outbox", (c) => { A(c, "config:write"); c.json(200, { smtp: !!app.mail.smtpConfig(), items: db.prepare("SELECT id,to_addr,subject,kind,status,attempts,last_error,created_at,sent_at FROM outbox ORDER BY id DESC LIMIT 50").all() }); });
 
   /* ---------- modèles de courriel : style global, textes par type et par langue, aperçu, test ---------- */
@@ -705,7 +728,7 @@ function register(app, router) {
     const svc = b.service_id ? db.prepare("SELECT * FROM services WHERE id=?").get(+b.service_id) : null;
     const sample = { name: I.t(lang, "mail.preview_sample_name"), email: "client@example.org", lang, start, end: start + 3600000, ref: "AB3CD4EF", visio_url: "", client_tz: tz === "America/New_York" ? "Europe/Paris" : "America/New_York",
       service: { id: svc ? svc.id : null, name: svc ? svc.name : I.t(lang, "mail.preview_sample_service"), duration_min: svc ? svc.duration_min : 60, location: svc ? svc.location : "onsite", location_detail: svc ? svc.location_detail : "" } };
-    const extra = type === "cancellation" ? { reason: "—", reason_line: I.t(lang, "mail.reason_line", { reason: "—" }) } : type === "closure" ? { closure_info: I.t(lang, "mail.closure_info", { label: "—" }) } : {};
+    const extra = type === "payment_pending" ? { payment_url: "https://pay.example.org/xxxx", payment_amount: "30,00 €", payment_note: I.t(lang, "pay.default_note"), payment_deadline: I.t(lang, "mail.pay.deadline", { until: "—" }) } : type === "cancellation" ? { reason: "—", reason_line: I.t(lang, "mail.reason_line", { reason: "—" }) } : type === "closure" ? { closure_info: I.t(lang, "mail.closure_info", { label: "—" }) } : {};
     return app.mail.compose(type, sample, { lang, token: type === "reminder" || type === "cancellation" || type === "closure" ? null : "preview-sample-token-0123456789", template: tpl, layout: b.layout, extra });
   }
   router.post("/api/admin/email/preview", (c) => {

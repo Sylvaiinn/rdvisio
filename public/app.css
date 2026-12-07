@@ -48,7 +48,7 @@ main.card{max-width:440px;margin:12vh auto}
 .badge{display:inline-block;padding:1px 9px;border-radius:999px;font-size:.76rem;font-weight:500;border:1px solid var(--line);background:var(--side);color:var(--muted);white-space:nowrap}
 .badge.confirmed,.badge.sent,.badge.ok{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 40%,var(--line))}
 .badge.cancelled,.badge.failed{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 40%,var(--line))}
-.badge.noshow,.badge.pending,.badge.skipped{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 40%,var(--line))}
+.badge.noshow,.badge.pending,.badge.pending_payment,.badge.skipped{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 40%,var(--line))}
 .badge.done{color:var(--muted)}
 .notice{padding:10px 14px;border-radius:var(--r);border:1px solid var(--line-strong);margin:12px 0;font-size:.92rem}
 .notice.err{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,var(--line))}

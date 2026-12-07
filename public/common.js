@@ -59,7 +59,7 @@ const money = (cents, cur = "EUR") => cents ? new Intl.NumberFormat(I18N.intl, {
 /* Libellés traduits à la demande (les objets restent indexables comme avant : LOC[x], STATUS[x], Object.entries(LOC)). */
 const dict = (prefix, keys) => new Proxy(Object.fromEntries(keys.map((k) => [k, 1])), { get: (o, k) => (typeof k === "string" && k in o ? t(prefix + k) : undefined), ownKeys: (o) => Reflect.ownKeys(o), getOwnPropertyDescriptor: (o, k) => (k in o ? { enumerable: true, configurable: true, value: t(prefix + k) } : undefined) });
 const LOC = dict("loc.", ["onsite", "phone", "visio", "customer"]);
-const STATUS = dict("status.", ["confirmed", "cancelled", "done", "noshow"]);
+const STATUS = dict("status.", ["confirmed", "pending_payment", "cancelled", "done", "noshow"]);
 
 function toast(msg, bad) {
   const t = h("div", { class: "toast" + (bad ? " bad" : ""), role: "status" }, msg);
@@ -117,3 +117,18 @@ const withIcon = (name, ...kids) => h("span", {}, icon(name), " ", ...kids);
 const initial = (s) => (String(s || "?").trim()[0] || "?").toUpperCase();
 function brandBadge(cfg) { return cfg.logo_url ? h("img", { class: "logo", src: cfg.logo_url, alt: "" }) : null; }
 function poweredBy() { return h("span", { class: "pw" }, t("common.powered_by") + " ", h("a", { href: "https://github.com/Sylvaiinn/rdvisio", target: "_blank", rel: "noopener noreferrer" }, "Rdvisio")); }
+
+/* Bloc « Payer » (lien externe saisi par l'administrateur) : bouton, instruction, montant et délai restant. Rien n'est traité ici. */
+const leftLabel = (ms) => { const m = Math.max(0, Math.ceil(ms / 60000)), hh = Math.floor(m / 60); return hh ? t("pay.hm", { h: hh, m: m % 60 }) : t("pay.min", { m }); };
+function payBlock(b) {
+  const p = b && b.status === "pending_payment" ? b.payment : null;
+  if (!p || !/^https:\/\//.test(p.url)) return null;
+  const left = h("p", { class: "small", style: "margin:6px 0 0", "aria-live": "off" });
+  const tick = () => { if (!p.expires_at) return; const d = p.expires_at - Date.now(); left.textContent = d > 0 ? t("pay.deadline", { left: leftLabel(d) }) : t("pay.deadline_passed"); };
+  tick(); if (p.expires_at) { const id = setInterval(() => { if (!left.isConnected) return clearInterval(id); tick(); }, 30000); }
+  return h("div", { class: "notice pay", style: "display:block;margin:16px 0" }, h("strong", {}, t("pay.title")),
+    h("p", { style: "margin:6px 0" }, t("pay.pending_info")),
+    p.amount_cents > 0 ? h("p", { style: "margin:6px 0" }, t("pay.amount", { amount: money(p.amount_cents, p.currency) + " (" + t(p.is_deposit ? "pay.kind_deposit" : "pay.kind_full") + ")" })) : null,
+    h("p", { style: "margin:6px 0;white-space:pre-line" }, p.note || t("pay.default_note")),
+    h("p", { style: "margin:10px 0" }, h("a", { class: "btn primary", href: p.url, target: "_blank", rel: "noopener noreferrer" }, t("pay.button"))), p.expires_at ? left : null, h("p", { class: "muted small", style: "margin:8px 0 0" }, t("pay.no_calendar")));
+}

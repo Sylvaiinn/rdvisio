@@ -32,14 +32,14 @@ function make(app) {
     return {
       id: b.id, ref: b.ref, status: b.status, start: b.start_ts, end: b.end_ts, name: b.name, email: b.email, phone: b.phone,
       notes: b.notes, answers: JSON.parse(b.answers || "{}"), resource_id: b.resource_id, resource_ids: ridsOf(b), seats, total_cents: s ? s.price_cents * seats : 0, visio_url: b.visio_url, source: b.source,
-      lang: b.lang || null, client_tz: b.client_tz || null, created_at: b.created_at, updated_at: b.updated_at, sequence: b.seq || 0, cancel_reason: b.cancel_reason,
-      service: s ? { id: s.id, slug: s.slug, name: s.name, duration_min: s.duration_min, location: s.location, location_detail: s.location_detail, price_cents: s.price_cents, currency: s.currency, max_seats: s.max_seats || 1, cancel_limit_hours: P.cancelLimitHours(s, settings) } : null,
+      paid_at: b.paid_at || null, payment_expires_at: b.payment_expires_at || null, lang: b.lang || null, client_tz: b.client_tz || null, created_at: b.created_at, updated_at: b.updated_at, sequence: b.seq || 0, cancel_reason: b.cancel_reason,
+      service: s ? { id: s.id, slug: s.slug, name: s.name, duration_min: s.duration_min, location: s.location, location_detail: s.location_detail, price_cents: s.price_cents, deposit_cents: s.deposit_cents || 0, currency: s.currency, max_seats: s.max_seats || 1, cancel_limit_hours: P.cancelLimitHours(s, settings) } : null,
       ...extra,
     };
   }
 
   function openCount(email) {
-    return num(db.prepare("SELECT COUNT(*) c FROM bookings WHERE email=? COLLATE NOCASE AND status='confirmed' AND start_ts > ?").get(email, Date.now()).c);
+    return num(db.prepare("SELECT COUNT(*) c FROM bookings WHERE email=? COLLATE NOCASE AND status IN ('confirmed','pending_payment') AND start_ts > ?").get(email, Date.now()).c);
   }
 
   /** Crée une réservation. Retourne { booking, token }. */
@@ -66,6 +66,8 @@ function make(app) {
     const maxSeats = Math.max(1, opts.force ? service.capacity : Math.min(service.max_seats || 1, service.capacity));
     if (!Number.isInteger(seats) || seats < 1) throw new U.HttpError(400, "err.seats_invalid");
     if (seats > maxSeats) throw new U.HttpError(400, maxSeats === 1 ? "err.seats_one" : "err.seats_max", undefined, { max: maxSeats });
+    // paiement par lien externe : seules les réservations publiques attendent un paiement (admin et API confirment d'emblée)
+    const pay = (opts.source || "public") === "public" && app.payment.payable(service);
     const result = tx(db, () => {
       if (!opts.force && settings.get("max_open_per_email") <= openCount(email)) throw new U.HttpError(429, "err.too_many_open");
       const hit = slots.check(service, start, { force: !!opts.force, ignoreNotice: !!opts.force, resourceId: input.resourceId ? +input.resourceId : undefined, seats, now: opts.now, ignoreHold: opts.holdId });
@@ -74,10 +76,11 @@ function make(app) {
       const token = U.rand(24);
       const end = start + service.duration_min * MIN;
       const now = Date.now();
-      const r = db.prepare(`INSERT INTO bookings(ref,service_id,resource_id,start_ts,end_ts,block_start,block_end,status,name,email,phone,notes,answers,token_hash,visio_url,source,created_at,updated_at,ip,lang,client_tz,seats)
-        VALUES(?,?,?,?,?,?,?,'confirmed',?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
-        ref, service.id, hit.resource_id, start, end, start - service.buffer_before * MIN, end + service.buffer_after * MIN,
-        name, email, phone, notes, JSON.stringify(answers), U.sha256(token), visioFor(service, ref), opts.source || "public", now, now, ctx && ctx.ip || null, lang, clientTz, seats);
+      const r = db.prepare(`INSERT INTO bookings(ref,service_id,resource_id,start_ts,end_ts,block_start,block_end,status,name,email,phone,notes,answers,token_hash,visio_url,source,created_at,updated_at,ip,lang,client_tz,seats,payment_expires_at,token_enc)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+        ref, service.id, hit.resource_id, start, end, start - service.buffer_before * MIN, end + service.buffer_after * MIN, pay ? "pending_payment" : "confirmed",
+        name, email, phone, notes, JSON.stringify(answers), U.sha256(token), visioFor(service, ref), opts.source || "public", now, now, ctx && ctx.ip || null, lang, clientTz, seats,
+        pay ? app.payment.expiryFrom(now) : null, pay ? U.encrypt(cfg.secret, token) : null);
       const id = num(r.lastInsertRowid);
       setRids(id, hit.resource_ids || [hit.resource_id]);
       return { id, token };
@@ -86,7 +89,7 @@ function make(app) {
     app.audit.log(ctx, "booking.created", { type: "booking", id: booking.id }, { ref: booking.ref, service: service.id, start, seats });
     app.hooks.emit("booking.created", { booking });
     app.waitlist.onBooked(db.prepare("SELECT * FROM bookings WHERE id=?").get(result.id), { offerId: opts.holdId, now: opts.now });
-    if (opts.notify !== false) app.mail.bookingConfirmation(booking, result.token);
+    if (opts.notify !== false) { if (pay) app.mail.bookingPending(booking, result.token); else app.mail.bookingConfirmation(booking, result.token); }
     return { booking, token: result.token };
   }
 
@@ -99,16 +102,16 @@ function make(app) {
   function cancel(ctx, id, reason = "", opts = {}) {
     const b = db.prepare("SELECT * FROM bookings WHERE id=?").get(id);
     if (!b) throw new U.HttpError(404, "err.booking_not_found");
-    if (b.status !== "confirmed") throw new U.HttpError(409, "err.booking_inactive");
+    if (b.status !== "confirmed" && b.status !== "pending_payment") throw new U.HttpError(409, "err.booking_inactive");
     if (opts.byClient) {
       const limit = P.cancelLimitHours(getService.get(b.service_id), settings);
       if (limit && b.start_ts - Date.now() < limit * 3600000) throw new U.HttpError(403, "err.cancel_too_late", undefined, { limit });
     }
-    db.prepare("UPDATE bookings SET status='cancelled', seq=seq+1, cancelled_at=?, cancel_reason=?, updated_at=? WHERE id=?").run(Date.now(), U.clean(reason, 300), Date.now(), id);
+    db.prepare("UPDATE bookings SET status='cancelled', seq=seq+1, token_enc=NULL, cancelled_at=?, cancel_reason=?, updated_at=? WHERE id=?").run(Date.now(), U.clean(reason, 300), Date.now(), id);
     const v = getById(id);
-    app.audit.log(ctx, "booking.cancelled", { type: "booking", id }, { ref: v.ref, by: opts.byClient ? "client" : "staff" });
+    app.audit.log(ctx, "booking.cancelled", { type: "booking", id }, { ref: v.ref, by: opts.byClient ? "client" : opts.by || "staff", unpaid: b.status === "pending_payment" });
     app.hooks.emit("booking.cancelled", { booking: v });
-    if (opts.notify !== false) app.mail.bookingCancelled(v, !!opts.byClient);
+    if (opts.notify !== false) app.mail.bookingCancelled(v, !!opts.byClient, { unpaid: b.status === "pending_payment" });
     app.waitlist.onFreed(b, { rids: ridsOf(b) });
     return v;
   }
@@ -116,7 +119,7 @@ function make(app) {
   function move(ctx, id, start, opts = {}) {
     const b = db.prepare("SELECT * FROM bookings WHERE id=?").get(id);
     if (!b) throw new U.HttpError(404, "err.booking_not_found");
-    if (b.status !== "confirmed") throw new U.HttpError(409, "err.booking_inactive");
+    if (b.status !== "confirmed" && b.status !== "pending_payment") throw new U.HttpError(409, "err.booking_inactive");
     const service = getService.get(b.service_id);
     start = Math.floor(+start);
     if (!Number.isFinite(start)) throw new U.HttpError(400, "err.slot_invalid");
@@ -137,7 +140,7 @@ function make(app) {
     const v = getById(id);
     app.audit.log(ctx, "booking.moved", { type: "booking", id }, { ref: v.ref, from: b.start_ts, to: start });
     app.hooks.emit("booking.moved", { booking: v, previous_start: b.start_ts });
-    if (opts.notify !== false) app.mail.bookingMoved(v, opts.token);
+    if (opts.notify !== false) app.mail.bookingMoved(v, opts.token, { unpaid: b.status === "pending_payment" });
     app.waitlist.onFreed(b, { rids: oldRids });
     return v;
   }
@@ -148,6 +151,10 @@ function make(app) {
     const b = db.prepare("SELECT * FROM bookings WHERE id=?").get(id);
     if (!b) throw new U.HttpError(404, "err.booking_not_found");
     if (status === "cancelled") return cancel(ctx, id, "", {});
+    if (b.status === "pending_payment") {
+      if (status === "confirmed") return app.payment.markPaid(ctx, id, { via: "admin" }).booking;
+      throw new U.HttpError(409, "err.payment_pending");
+    }
     if (status === "confirmed" && b.status !== "confirmed") {
       const service = getService.get(b.service_id);
       tx(db, () => {
@@ -158,6 +165,7 @@ function make(app) {
       });
     }
     db.prepare("UPDATE bookings SET status=?, seq=seq+1, updated_at=? WHERE id=?").run(status, Date.now(), id);
+    if (status === "confirmed" && b.status !== "confirmed") db.prepare("UPDATE bookings SET payment_expires_at=NULL, token_enc=NULL WHERE id=?").run(id);
     const v = getById(id);
     app.audit.log(ctx, "booking.status", { type: "booking", id }, { ref: v.ref, status });
     app.hooks.emit("booking.status", { booking: v });
@@ -198,7 +206,7 @@ function make(app) {
   function stats(from, to) {
     const tz = settings.get("tz");
     const rows = db.prepare("SELECT status,start_ts,service_id FROM bookings WHERE start_ts >= ? AND start_ts < ?").all(from, to);
-    const by = { confirmed: 0, done: 0, noshow: 0, cancelled: 0 };
+    const by = { confirmed: 0, pending_payment: 0, done: 0, noshow: 0, cancelled: 0 };
     const weekday = [0, 0, 0, 0, 0, 0, 0], hours = Array(24).fill(0), perService = {};
     for (const r of rows) {
       by[r.status] = (by[r.status] || 0) + 1;
@@ -211,6 +219,6 @@ function make(app) {
     return { total: rows.length, ...by, noshow_rate: held ? +(by.noshow / held).toFixed(3) : 0, weekday, hours, per_service: perService };
   }
 
-  return { create, cancel, move, setStatus, update, list, view, getById, rawByToken, stats, openCount, visioFor };
+  return { ridsOf, getService: (id) => getService.get(id), create, cancel, move, setStatus, update, list, view, getById, rawByToken, stats, openCount, visioFor };
 }
 module.exports = { make };

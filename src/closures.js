@@ -58,7 +58,7 @@ function make(db, settings) {
   function conflictsIn(days, now = Date.now()) {
     const list = [...days.values()].sort((a, b) => a.start - b.start);
     if (!list.length) return [];
-    const rows = db.prepare("SELECT b.id,b.ref,b.name,b.email,b.start_ts,b.end_ts,b.resource_id,s.name service FROM bookings b JOIN services s ON s.id=b.service_id WHERE b.status='confirmed' AND b.end_ts > ? AND b.start_ts < ? ORDER BY b.start_ts")
+    const rows = db.prepare("SELECT b.id,b.ref,b.name,b.email,b.start_ts,b.end_ts,b.resource_id,s.name service FROM bookings b JOIN services s ON s.id=b.service_id WHERE b.status IN ('confirmed','pending_payment') AND b.end_ts > ? AND b.start_ts < ? ORDER BY b.start_ts")
       .all(Math.max(now, list[0].start), list[list.length - 1].end);
     const out = [];
     for (const b of rows) {
@@ -75,7 +75,7 @@ function make(db, settings) {
   }
   /** Rendez-vous en conflit avec une période ponctuelle [s, e[ (indisponibilité), éventuellement limitée à un agenda. */
   function conflictsForRange(s, e, resourceId = null) {
-    return db.prepare("SELECT b.id,b.ref,b.name,b.email,b.start_ts start,b.end_ts end,b.resource_id,s.name service FROM bookings b JOIN services s ON s.id=b.service_id WHERE b.status='confirmed' AND b.start_ts < ? AND b.end_ts > ? AND (? IS NULL OR b.resource_id=? OR EXISTS(SELECT 1 FROM booking_resources br WHERE br.booking_id=b.id AND br.resource_id=?)) ORDER BY b.start_ts")
+    return db.prepare("SELECT b.id,b.ref,b.name,b.email,b.start_ts start,b.end_ts end,b.resource_id,s.name service FROM bookings b JOIN services s ON s.id=b.service_id WHERE b.status IN ('confirmed','pending_payment') AND b.start_ts < ? AND b.end_ts > ? AND (? IS NULL OR b.resource_id=? OR EXISTS(SELECT 1 FROM booking_resources br WHERE br.booking_id=b.id AND br.resource_id=?)) ORDER BY b.start_ts")
       .all(e, s, resourceId, resourceId, resourceId);
   }
 
