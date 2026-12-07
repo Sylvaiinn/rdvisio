@@ -3,7 +3,7 @@ services:
   rdv:
     container_name: rdv-app
     build: .
-    image: rdv:1.4.0
+    image: rdv:1.5.0
     restart: unless-stopped
     env_file: .env
     ports:
