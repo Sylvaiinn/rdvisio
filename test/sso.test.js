@@ -176,6 +176,9 @@ test("SSO Google : domaines autorisés, e-mail vérifié obligatoire, jamais adm
     await t.api("PUT", "/api/admin/sso", { google: { enabled: true, client_id: cid, default_role: "none", domains: ["gmail.com"] } }, A);
     r = await login(t, idps, "/auth/google/login", { ...g, sub: "g4", email: "fred@gmail.com" });
     assert.match(r.to, /auth_error=forbidden/);
+    // un compte local existant peut se rattacher même si le rôle par défaut Google est « aucun » (preuve par mot de passe)
+    r = await login(t, idps, "/auth/google/login", { ...g, sub: "g5", email: "owner@example.org" });
+    assert.equal(r.to, "/admin?link=google");
     // Google ne peut pas donner admin : impossible par validation du rôle
     assert.equal((await t.api("PUT", "/api/admin/sso", { google: { enabled: true, client_id: cid, default_role: "admin", domains: ["gmail.com"] } }, A)).status, 400);
     // retrait de la configuration

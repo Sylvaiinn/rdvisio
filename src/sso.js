@@ -170,13 +170,17 @@ function make(app) {
       }
       const groups = [].concat(info[p.groupsClaim] || []);
       const role = roleFor(p, info, groups);
-      if (role === "none") return fail("forbidden");
+      const sub = String(claims.sub), key = id + ":" + sub;
+      const email0 = U.clean(info.email || "", 254).toLowerCase();
+      // Un compte déjà ouvert (lié, ou local à rattacher) n'a pas besoin du rôle par défaut du fournisseur Google :
+      // le domaine et le rôle par défaut ne gouvernent que la création de nouveaux comptes.
+      const known = db.prepare("SELECT 1 FROM users WHERE oidc_sub=?").get(key) || (U.validEmail(email0) && db.prepare("SELECT 1 FROM users WHERE email=?").get(email0));
+      if (role === "none" && !(id === "google" && known)) return fail("forbidden");
       if (id === "google" ? info.email_verified !== true : (info.email_verified === false && !r.allow_unverified_email)) return fail("email");
       if (id === "oidc" && r.require_provider_mfa && !(Array.isArray(claims.amr) && claims.amr.some((x) => MFA_AMR.includes(x)))) return fail("mfa");
-      const sub = String(claims.sub), key = id + ":" + sub;
       let u = db.prepare("SELECT * FROM users WHERE oidc_sub=?").get(key);
       if (!u && id === "oidc") { u = db.prepare("SELECT * FROM users WHERE oidc_sub=?").get(sub); if (u) db.prepare("UPDATE users SET oidc_sub=? WHERE id=?").run(key, u.id); } // anciennes liaisons sans préfixe
-      const email = U.clean(info.email || "", 254).toLowerCase();
+      const email = email0;
       if (!u) {
         if (!U.validEmail(email)) return fail("email");
         const local = db.prepare("SELECT * FROM users WHERE email=?").get(email);

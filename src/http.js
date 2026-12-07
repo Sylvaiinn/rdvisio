@@ -78,7 +78,14 @@ function createApp(app, router) {
   function serveFile(c, file, extra = {}) {
     let ent = staticCache.get(file);
     if (!ent) {
-      const buf = fs.readFileSync(file);
+      let buf = fs.readFileSync(file);
+      // Les pages HTML référencent les scripts et styles avec une empreinte : un relais (CDN, navigateur) qui garde
+      // l'ancien fichier en cache ne peut plus servir une version périmée après une mise à jour.
+      if (path.extname(file) === ".html") {
+        buf = Buffer.from(buf.toString("utf8").replace(/(["'])\/static\/([\w.-]+\.(?:js|css))\1/g, (m, q, name) => {
+          try { return `${q}/static/${name}?v=${U.sha256(fs.readFileSync(path.join(publicDir, name))).slice(0, 10)}${q}`; } catch { return m; }
+        }));
+      }
       ent = { buf, type: MIME[path.extname(file)] || "application/octet-stream", etag: '"' + U.sha256(buf).slice(0, 16) + '"' };
       staticCache.set(file, ent);
     }
