@@ -52,6 +52,20 @@ Tout se règle dans **Administration → Accès**, sans toucher au `.env`.
 
 Le compte local reste toujours utilisable pour dépanner.
 
+## Données personnelles (RGPD)
+
+Administration → **Données personnelles** : purge automatique des rendez-vous terminés ou annulés, de l'IP des réservations et de la liste d'attente (tout est désactivé par défaut), option d'anonymisation plutôt que suppression, recherche d'une personne par e-mail, export JSON et effacement (propriétaire uniquement, confirmation par l'e-mail). Un lien « Supprimer mes données » peut être proposé aux clients.
+
+## Politiques, fermetures et jours fériés
+
+- Chaque service peut avoir son propre délai d'annulation, ses rappels et son délai minimal de réservation (vide = réglage global).
+- **Agendas et horaires → Fermetures** : jours fériés d'un pays (FR, BE, CH, CA-QC, DE, ES, IT, LU, PT, GB, US, calculés sans service externe) et fermetures annuelles récurrentes. Les rendez-vous en conflit sont listés, jamais supprimés ; l'envoi d'un courriel aux clients touchés est facultatif.
+- Les invitations `.ics` utilisent `REQUEST` / `CANCEL` avec un `SEQUENCE` croissant : un déplacement ou une annulation met à jour l'agenda du client.
+
+## Sécurité du SSO
+
+La signature de l'id_token n'est pas revérifiée : il est reçu directement du point de terminaison de jeton en TLS (OIDC Core §3.1.3.7) ; `iss`, `aud`, `azp`, `nonce` et `exp` sont contrôlés. Aucune redirection n'est suivie et les points de terminaison exigent https. Les adresses privées sont autorisées volontairement (fournisseur sur votre réseau local).
+
 ## Configuration
 
 Tout se règle par variables d'environnement (`.env`) ; voir `.env.example`. Les réglages métier (marque, horaires, rappels…) se font dans l'interface.
@@ -107,7 +121,7 @@ Webhooks : `booking.created`, `booking.cancelled`, `booking.moved`, `booking.sta
 
 ```bash
 node --version      # 22.13 ou plus (node:sqlite)
-npm test            # 35 tests : moteur de créneaux, fuseaux, auth, TOTP, MCP, webhooks, sauvegarde
+npm test            # 79 tests : moteur de créneaux, fuseaux, auth, TOTP, MCP, webhooks, sauvegarde
 DATA_DIR=./data PORT=3000 node src/server.js
 ```
 
