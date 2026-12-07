@@ -15,7 +15,7 @@ jobs:
     env:
       GIT_DEFAULT_HASH: sha256
     steps:
-      - name: Récupération du code (dépôt SHA-256 : actions/checkout ne le gère pas)
+      - name: Récupération du code (dépôt SHA-256, actions/checkout ne le gère pas)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" .
