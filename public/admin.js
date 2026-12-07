@@ -117,7 +117,7 @@ function loginScreen(cfg) {
 /* ---------- coque ---------- */
 const PAGES = [
   ["dashboard", "Tableau de bord", dashboard, false, "grid"], ["agenda", "Agenda", agendaPage, false, "calendar"], ["bookings", "Rendez-vous", bookingsPage, false, "list"], ["services", "Services", servicesPage, true, "layers"], ["resources", "Agendas et horaires", resourcesPage, true, "clock"],
-  ["settings", "Personnalisation", settingsPage, true, "sparkles"], ["email", "Courriels", emailPage, true, "mail"], ["access", "Accès", accessPage, true, "key"], ["team", "Équipe", teamPage, true, "users"], ["integrations", "Intégrations", integrationsPage, true, "plug"], ["audit", "Journal d'audit", auditPage, true, "shield"], ["account", "Mon compte", accountPage, false, "user"],
+  ["settings", "Personnalisation", settingsPage, true, "sparkles"], ["email", "Courriels", emailPage, true, "mail"], ["access", "Accès", accessPage, true, "key"], ["team", "Équipe", teamPage, true, "users"], ["integrations", "Intégrations", integrationsPage, true, "plug"], ["audit", "Journal d'audit", auditPage, true, "shield"], ["privacy", "Données personnelles", privacyPage, true, "shield"], ["account", "Mon compte", accountPage, false, "user"],
 ];
 async function shell() {
   const page = (location.hash.slice(1) || "dashboard").split("?")[0];
@@ -350,6 +350,57 @@ async function settingsPage(el) {
       ical_url ? h("pre", {}, ical_url) : h("p", { class: "muted" }, "Aucun flux généré."), h("button", { on: { click: () => { if (!ical_url || confirm("Régénérer invalidera l'ancienne adresse. Continuer ?")) run(async () => { await api("POST", "/api/admin/settings/ical", {}); settingsPage(el); }); } } }, ical_url ? "Régénérer l'adresse" : "Générer l'adresse")));
 }
 
+
+/* ---------- données personnelles (RGPD) ---------- */
+async function privacyPage(el) {
+  const { settings: s } = await api("GET", "/api/admin/settings");
+  const f = h("form", { on: { submit: (e) => { e.preventDefault(); run(async () => {
+    const d = fd(f);
+    await api("PUT", "/api/admin/settings", { rgpd_purge_days: +d.purge || 0, rgpd_anonymize: !!d.anonymize, rgpd_ip_days: +d.ip || 0, rgpd_waitlist_days: +d.wl || 0, rgpd_self_erase: !!d.self });
+    toast("Réglages enregistrés.");
+  }); } } },
+    h("div", { class: "card" }, h("h2", {}, "Conservation des données"),
+      h("p", { class: "muted small" }, "Tout est désactivé par défaut. La purge s'exécute chaque jour ; chaque exécution qui efface des lignes est inscrite au journal d'audit (nombre de lignes uniquement)."),
+      h("div", { class: "row" }, field("Purger les rendez-vous terminés ou annulés après (jours)", inp("purge", s.rgpd_purge_days, { type: "number", min: 0, max: 3650 }), "0 = jamais ; sinon de 30 à 3650."),
+        field("Purger l'adresse IP des réservations après (jours)", inp("ip", s.rgpd_ip_days, { type: "number", min: 0, max: 3650 }), "0 = jamais."),
+        field("Purger la liste d'attente après (jours)", inp("wl", s.rgpd_waitlist_days, { type: "number", min: 0, max: 3650 }), "0 = jamais.")),
+      chk("anonymize", s.rgpd_anonymize, "Anonymiser au lieu de supprimer (garde date, service, statut et prix pour les statistiques ; efface nom, e-mail, téléphone, notes, réponses, IP et rend les liens de gestion inopérants)"),
+      chk("self", s.rgpd_self_erase, "Proposer « Supprimer mes données » sur la page de gestion du rendez-vous (réservations passées ou annulées uniquement)"),
+      h("p", { class: "muted small" }, "Les courriels en file ou archivés liés aux rendez-vous purgés sont supprimés avec eux.")),
+    h("button", { class: "primary" }, "Enregistrer"));
+  const out = h("div", {});
+  const q = h("input", { type: "email", placeholder: "adresse.client@exemple.fr", "aria-label": "E-mail de la personne" });
+  const search = () => run(async () => {
+    const email = q.value.trim();
+    if (!email) return;
+    const r = await api("GET", "/api/admin/rgpd/person?email=" + encodeURIComponent(email));
+    const owner = ME.role === "owner";
+    mount(out, h("div", { class: "card" }, h("h3", {}, r.email),
+      h("p", {}, `${r.bookings} rendez-vous (dont ${r.upcoming} à venir confirmés), ${r.waitlist} entrée(s) de liste d'attente, ${r.mails} courriel(s) liés.`),
+      r.items.length ? h("ul", { class: "small" }, r.items.map((b) => h("li", {}, `${b.ref} — ${fmtFull(b.start)} — ${b.service || "?"} — ${STATUS[b.status] || b.status}`))) : null,
+      h("div", { class: "row fit" },
+        h("button", { on: { click: () => run(async () => {
+          const data = await api("GET", "/api/admin/rgpd/export?email=" + encodeURIComponent(r.email));
+          const a = h("a", { href: URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" })), download: "donnees-personnelles.json" });
+          document.body.append(a); a.click(); a.remove();
+        }) } }, icon("download"), "Exporter (JSON)"),
+        owner ? h("button", { class: "danger", on: { click: () => eraseDialog(r) } }, icon("x"), s.rgpd_anonymize ? "Anonymiser" : "Effacer") : h("span", { class: "muted small" }, "L'effacement est réservé aux propriétaires.")),
+      r.upcoming ? notice("Des rendez-vous à venir sont encore confirmés : annulez-les avant d'effacer.", "warn") : null));
+  });
+  function eraseDialog(r) {
+    const conf = h("input", { placeholder: r.email, autocomplete: "off" });
+    modal(s.rgpd_anonymize ? "Anonymiser cette personne" : "Effacer cette personne", h("div", {},
+      h("p", {}, `Action irréversible : ${r.bookings} rendez-vous, ${r.waitlist} entrée(s) d'attente et les courriels liés seront ${s.rgpd_anonymize ? "anonymisés ou supprimés" : "supprimés"}.`),
+      field("Pour confirmer, tapez l'adresse e-mail : " + r.email, conf)),
+      [{ label: "Confirmer", class: "danger", run: async () => {
+        if (conf.value.trim().toLowerCase() !== r.email) { toast("L'adresse saisie ne correspond pas.", true); return false; }
+        try { const x = await api("POST", "/api/admin/rgpd/erase", { email: r.email, confirm_email: conf.value }); toast(`${x.total} ligne(s) traitée(s).`); mount(out); } catch (e) { toast(e.message, true); return false; }
+      } }]);
+  }
+  mount(el, h("h1", {}, "Données personnelles"), f,
+    h("div", { class: "card" }, h("h2", {}, "Chercher une personne"),
+      h("form", { class: "row fit", on: { submit: (e) => { e.preventDefault(); search(); } } }, q, h("button", { class: "primary" }, "Rechercher")), out));
+}
 
 /* ---------- courriels (SMTP) ---------- */
 const SMTP_PRESETS = {

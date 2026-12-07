@@ -474,7 +474,29 @@ function register(app, router) {
     const csv = [head.join(",")].concat(rows.map((r) => [r.id, new Date(r.ts).toISOString(), r.actor_type, r.actor_id, r.actor_label, r.action, r.target_type, r.target_id, r.ip, r.via_token, JSON.stringify(r.detail)].map(U.csvCell).join(","))).join("\n");
     c.text(200, csv, "text/csv; charset=utf-8", { "content-disposition": 'attachment; filename="audit.csv"' });
   });
-  router.get("/api/admin/retention", (c) => { A(c, "audit:read"); c.json(200, { audit_days: cfg.auditRetentionDays, ip_days: cfg.ipRetentionDays, outbox_days: 30, webhook_deliveries_days: 14, sessions: "à l'expiration" }); });
+  router.get("/api/admin/retention", (c) => { A(c, "audit:read"); c.json(200, { audit_days: cfg.auditRetentionDays, ip_days: cfg.ipRetentionDays, outbox_days: 30, webhook_deliveries_days: 14, rgpd: { purge_days: settings.get("rgpd_purge_days"), anonymize: settings.get("rgpd_anonymize"), ip_days: settings.get("rgpd_ip_days"), waitlist_days: settings.get("rgpd_waitlist_days") }, sessions: "à l'expiration" }); });
+  /* ---------- RGPD : recherche, export, effacement d'une personne ---------- */
+  const rgpdGuard = (c, perm, max) => {
+    const ctx = A(c, perm);
+    if (!limiter.hit("rgpd:" + (c.user ? "u" + c.user.id : "t" + c.token.id), max, 600000)) throw Object.assign(new U.HttpError(429, "Trop de requêtes sur les données personnelles. Réessayez dans quelques minutes."), { retryAfter: 300 });
+    return ctx;
+  };
+  router.get("/api/admin/rgpd/person", (c) => { rgpdGuard(c, "config:write", 60); c.json(200, app.rgpd.brief(app.rgpd.person(c.query.email))); });
+  router.get("/api/admin/rgpd/export", (c) => {
+    const ctx = rgpdGuard(c, "config:write", 20);
+    const data = app.rgpd.exportPerson(c.query.email);
+    audit.log(ctx, "rgpd.exported", {}, { bookings: data.bookings.length, waitlist: data.waitlist.length, emails: data.emails.length });
+    c.text(200, JSON.stringify(data, null, 2), "application/json; charset=utf-8", { "content-disposition": 'attachment; filename="donnees-personnelles.json"' });
+  });
+  router.post("/api/admin/rgpd/erase", (c) => {
+    const ctx = rgpdGuard(c, "config:write", 10);
+    if (c.token || !isOwner(c)) throw new U.HttpError(403, "Réservé à un propriétaire connecté.");
+    const b = c.body || {};
+    if (lcEq(b.confirm_email, b.email) === false) throw new U.HttpError(400, "Retapez l'adresse e-mail exacte pour confirmer.");
+    c.json(200, app.rgpd.erase(ctx, b.email, { mode: b.mode, source: "admin" }));
+  });
+  const lcEq = (a, b) => typeof a === "string" && typeof b === "string" && a.trim().toLowerCase() === b.trim().toLowerCase() && a.trim() !== "";
+
   /* ---------- accès : fournisseurs de connexion (secrets chiffrés, jamais renvoyés) ---------- */
   const sessionOnly0 = (c) => { if (c.token) throw new U.HttpError(403, "Réservé à la session web."); };
   router.get("/api/admin/sso", (c) => { A(c, "config:write"); sessionOnly0(c); c.json(200, app.sso.view()); });
