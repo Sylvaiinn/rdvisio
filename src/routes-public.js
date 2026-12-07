@@ -110,7 +110,8 @@ function register(app, router) {
   });
   router.get("/booking/:token/ics", (c) => {
     const raw = byToken(c);
-    c.text(200, app.mail.ics(bookings.view(raw)), "text/calendar; charset=utf-8", { "content-disposition": 'attachment; filename="rendez-vous.ics"' });
+    const body = app.mail.ics(bookings.view(raw));
+    c.text(200, body, `text/calendar; charset=utf-8; method=${/^METHOD:(\w+)/m.exec(body)[1]}`, { "content-disposition": 'attachment; filename="rendez-vous.ics"' });
   });
 
   router.post("/api/public/waitlist", (c) => {
@@ -134,7 +135,7 @@ function register(app, router) {
     const given = c.params.file.replace(/\.ics$/, "");
     if (!tok || !limiter.hit("ical:ip:" + c.ip, 60, 600000) || !U.safeEqual(given, tok)) throw new U.HttpError(404, "Introuvable.");
     const rows = bookings.list({ status: "confirmed", from: Date.now() - 7 * 864e5, to: Date.now() + 120 * 864e5, limit: 1000 });
-    c.text(200, app.mail.icsFeed(rows), "text/calendar; charset=utf-8");
+    c.text(200, app.mail.icsFeed(rows), "text/calendar; charset=utf-8; method=PUBLISH");
   });
 }
 module.exports = { register };

@@ -61,7 +61,7 @@ function make(app) {
     let u; try { u = new URL(v); } catch { throw bad("URL de l'émetteur invalide."); }
     const loop = ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
     if (u.protocol !== "https:" && !(u.protocol === "http:" && loop)) throw bad("L'émetteur doit être en https.");
-    if (u.search || u.hash || u.username) throw bad("URL de l'émetteur invalide.");
+    if (u.search || u.hash || u.username || u.password) throw bad("URL de l'émetteur invalide.");
     return v.replace(/\/+$/, "");
   }
   /** Valide et enregistre. Un secret absent conserve l'ancien ; les champs inconnus sont refusés. */
@@ -106,13 +106,33 @@ function make(app) {
 
   /* ---------- OIDC (code + PKCE, sans dépendance) ---------- */
   const disco = new Map();
+  const LOOPBACK = ["localhost", "127.0.0.1", "[::1]"];
+  /** Erreur dont le message est court et sans donnée du fournisseur : seule celle-ci peut être montrée à l'administrateur. */
+  class SsoError extends Error { constructor(m) { super(m); this.safe = true; } }
+  /** Toute redirection (3xx) est un échec : un émetteur ne doit pas nous envoyer ailleurs. Les adresses privées restent permises (IdP sur LAN). */
+  async function idpFetch(url, init = {}) {
+    const r = await fetch(url, { ...init, redirect: "manual" });
+    if (r.type === "opaqueredirect" || (r.status >= 300 && r.status < 400)) throw new SsoError("redirection refusée");
+    return r;
+  }
+  /** https exigé ; http seulement pour une boucle locale quand l'émetteur lui-même y est. Pas d'identifiants dans l'URL. */
+  function endpointOk(value, issuer, name) {
+    let u, iss; try { u = new URL(String(value)); iss = new URL(issuer); } catch { throw new SsoError(name + " invalide"); }
+    if (u.username || u.password) throw new SsoError(name + " invalide");
+    const loopOk = u.protocol === "http:" && iss.protocol === "http:" && LOOPBACK.includes(u.hostname) && LOOPBACK.includes(iss.hostname);
+    if (u.protocol !== "https:" && !loopOk) throw new SsoError(name + " : https requis");
+    return u.toString();
+  }
   async function discovery(issuer) {
     const hit = disco.get(issuer);
     if (hit && hit.exp > Date.now()) return hit.doc;
-    const r = await fetch(issuer + "/.well-known/openid-configuration", { signal: AbortSignal.timeout(8000) });
-    if (!r.ok) throw new Error("discovery " + r.status);
-    const doc = await r.json();
-    if (String(doc.issuer || "").replace(/\/+$/, "") !== issuer) throw new Error("issuer inattendu");
+    const r = await idpFetch(issuer + "/.well-known/openid-configuration", { signal: AbortSignal.timeout(8000) });
+    if (!r.ok) throw new SsoError("découverte : HTTP " + r.status);
+    let doc; try { doc = await r.json(); } catch { throw new SsoError("découverte : réponse illisible"); }
+    if (!doc || String(doc.issuer || "").replace(/\/+$/, "") !== issuer) throw new SsoError("émetteur inattendu");
+    if (doc.authorization_endpoint) endpointOk(doc.authorization_endpoint, issuer, "authorization_endpoint");
+    if (doc.token_endpoint) endpointOk(doc.token_endpoint, issuer, "token_endpoint");
+    if (doc.userinfo_endpoint) endpointOk(doc.userinfo_endpoint, issuer, "userinfo_endpoint");
     disco.set(issuer, { doc, exp: Date.now() + 3600000 });
     return doc;
   }
@@ -157,7 +177,7 @@ function make(app) {
     if (!st || st.id !== id || !c.query.code || !U.safeEqual(c.query.state || "", st.state)) return fail("state");
     try {
       const d = await discovery(p.issuer);
-      const tr = await fetch(d.token_endpoint, { method: "POST", signal: AbortSignal.timeout(10000), headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+      const tr = await idpFetch(d.token_endpoint, { method: "POST", signal: AbortSignal.timeout(10000), headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
         body: new URLSearchParams({ grant_type: "authorization_code", code: c.query.code, redirect_uri: cfg.publicUrl + PATHS[id].callback, client_id: p.clientId, client_secret: p.clientSecret, code_verifier: st.verifier }) });
       if (!tr.ok) return fail("token");
       const tok = await tr.json();
@@ -167,7 +187,7 @@ function make(app) {
       if (String(claims.iss).replace(/\/+$/, "") !== p.issuer || !aud.includes(p.clientId) || claims.nonce !== st.nonce || !Number.isFinite(claims.exp) || claims.exp * 1000 < Date.now() || typeof claims.sub !== "string" || !claims.sub || (aud.length > 1 && claims.azp !== p.clientId)) return fail("claims");
       let info = claims;
       if (d.userinfo_endpoint && tok.access_token) {
-        const ur = await fetch(d.userinfo_endpoint, { headers: { authorization: "Bearer " + tok.access_token }, signal: AbortSignal.timeout(8000) });
+        const ur = await idpFetch(d.userinfo_endpoint, { headers: { authorization: "Bearer " + tok.access_token }, signal: AbortSignal.timeout(8000) });
         if (ur.ok) { const ui = await ur.json(); if (ui.sub === claims.sub) info = { ...claims, ...ui }; }
       }
       const groups = [].concat(info[p.groupsClaim] || []);
@@ -256,7 +276,7 @@ function make(app) {
         add(!claims || claims.includes(conf.groups_claim || "groups"), `Claim « ${conf.groups_claim || "groups"} » annoncé`, claims ? "" : "non annoncé : à vérifier à la première connexion");
         add(!doc.scopes_supported || doc.scopes_supported.includes("profile"), "Scope « profile » disponible");
       }
-    } catch (e) { add(false, "Découverte OpenID impossible", String(e.message).slice(0, 160)); }
+    } catch (e) { add(false, "Découverte OpenID impossible", e && e.safe ? String(e.message).slice(0, 120) : "Fournisseur injoignable ou réponse invalide (voir les journaux du serveur)."); }
     return { ok: checks.every((x) => x.ok), checks, note: "Le secret client ne peut être vérifié que par une vraie connexion : testez-la dans une fenêtre privée." };
   }
 

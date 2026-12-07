@@ -45,8 +45,9 @@ function buildMessage({ from, to, subject, body, ics, host }) {
   const wrap = (s) => Buffer.from(s, "utf8").toString("base64").replace(/(.{76})/g, "$1\r\n");
   const h = [`From: ${from}`, `To: ${to}`, `Subject: ${enc(subject)}`, `Date: ${new Date().toUTCString()}`, `Message-ID: ${id}`, "MIME-Version: 1.0", "Auto-Submitted: auto-generated"];
   if (!ics) return [...h, "Content-Type: text/plain; charset=utf-8", "Content-Transfer-Encoding: base64", "", wrap(body)].join("\r\n");
+  const method = (/^METHOD:([A-Z-]+)\r?$/m.exec(ics) || [null, "PUBLISH"])[1];
   return [...h, `Content-Type: multipart/mixed; boundary="${b}"`, "", `--${b}`, "Content-Type: text/plain; charset=utf-8", "Content-Transfer-Encoding: base64", "", wrap(body),
-    `--${b}`, 'Content-Type: text/calendar; charset=utf-8; method=PUBLISH; name="rendez-vous.ics"', 'Content-Disposition: attachment; filename="rendez-vous.ics"', "Content-Transfer-Encoding: base64", "", wrap(ics), `--${b}--`, ""].join("\r\n");
+    `--${b}`, `Content-Type: text/calendar; charset=utf-8; method=${method}; name="rendez-vous.ics"`, 'Content-Disposition: attachment; filename="rendez-vous.ics"', "Content-Transfer-Encoding: base64", "", wrap(ics), `--${b}--`, ""].join("\r\n");
 }
 
 async function send(c, msg) {

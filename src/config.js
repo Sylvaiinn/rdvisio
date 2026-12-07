@@ -7,6 +7,13 @@ const env = process.env;
 const bool = (v, d = false) => (v === undefined || v === "" ? d : /^(1|true|yes|on)$/i.test(v));
 const int = (v, d) => (v === undefined || v === "" || isNaN(+v) ? d : +v);
 
+/** Un émetteur ne porte jamais d'identifiants (user:pass@, mot de passe seul compris). */
+function oidcIssuer(v) {
+  let u; try { u = new URL(v); } catch { u = null; }
+  if ((u && (u.username || u.password)) || /^[a-z][a-z0-9+.-]*:\/\/[^\/?#]*@/i.test(v)) throw new Error("OIDC_ISSUER ne doit pas contenir d'identifiants (user:pass@).");
+  return v;
+}
+
 function load() {
   const dataDir = path.resolve(env.DATA_DIR || "./data");
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
@@ -18,6 +25,7 @@ function load() {
     else { secret = crypto.randomBytes(48).toString("base64url"); fs.writeFileSync(f, secret, { mode: 0o600 }); }
   }
   const publicUrl = (env.PUBLIC_URL || `http://localhost:${int(env.PORT, 3000)}`).replace(/\/+$/, "");
+  if (env.OIDC_ISSUER) oidcIssuer(env.OIDC_ISSUER);
   return {
     port: int(env.PORT, 3000),
     host: env.HOST || "0.0.0.0",
@@ -30,7 +38,7 @@ function load() {
     appName: env.APP_NAME || "Rdvisio",
     smtp: env.SMTP_URL ? { ...require("./smtp").parseUrl(env.SMTP_URL), from: env.SMTP_FROM || "" } : null,
     oidc: env.OIDC_ISSUER && env.OIDC_CLIENT_ID ? {
-      issuer: env.OIDC_ISSUER.replace(/\/+$/, ""), clientId: env.OIDC_CLIENT_ID, clientSecret: env.OIDC_CLIENT_SECRET || "",
+      issuer: oidcIssuer(env.OIDC_ISSUER).replace(/\/+$/, ""), clientId: env.OIDC_CLIENT_ID, clientSecret: env.OIDC_CLIENT_SECRET || "",
       scopes: env.OIDC_SCOPES || "openid email profile", groupsClaim: env.OIDC_GROUPS_CLAIM || "groups",
       adminGroup: env.OIDC_ADMIN_GROUP || "", staffGroup: env.OIDC_STAFF_GROUP || "",
       defaultRole: env.OIDC_DEFAULT_ROLE || "none", label: env.OIDC_LABEL || "Connexion SSO",

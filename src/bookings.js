@@ -26,7 +26,7 @@ function make(app) {
     return {
       id: b.id, ref: b.ref, status: b.status, start: b.start_ts, end: b.end_ts, name: b.name, email: b.email, phone: b.phone,
       notes: b.notes, answers: JSON.parse(b.answers || "{}"), resource_id: b.resource_id, visio_url: b.visio_url, source: b.source,
-      created_at: b.created_at, cancel_reason: b.cancel_reason,
+      created_at: b.created_at, updated_at: b.updated_at, sequence: b.seq || 0, cancel_reason: b.cancel_reason,
       service: s ? { id: s.id, slug: s.slug, name: s.name, duration_min: s.duration_min, location: s.location, location_detail: s.location_detail, price_cents: s.price_cents, currency: s.currency } : null,
       ...extra,
     };
@@ -90,7 +90,7 @@ function make(app) {
       const limit = settings.get("cancel_limit_hours");
       if (limit && b.start_ts - Date.now() < limit * 3600000) throw new U.HttpError(403, `Annulation impossible moins de ${limit} h avant le rendez-vous. Contactez-nous.`);
     }
-    db.prepare("UPDATE bookings SET status='cancelled', cancelled_at=?, cancel_reason=?, updated_at=? WHERE id=?").run(Date.now(), U.clean(reason, 300), Date.now(), id);
+    db.prepare("UPDATE bookings SET status='cancelled', seq=seq+1, cancelled_at=?, cancel_reason=?, updated_at=? WHERE id=?").run(Date.now(), U.clean(reason, 300), Date.now(), id);
     const v = getById(id);
     app.audit.log(ctx, "booking.cancelled", { type: "booking", id }, { ref: v.ref, by: opts.byClient ? "client" : "staff" });
     app.hooks.emit("booking.cancelled", { booking: v });
@@ -114,7 +114,7 @@ function make(app) {
       const hit = slots.check(service, start, { force: !!opts.force, ignoreNotice: !!opts.force, ignoreBooking: id });
       if (!hit) throw new U.HttpError(409, "Ce créneau n'est plus disponible.");
       const end = start + service.duration_min * MIN;
-      db.prepare("UPDATE bookings SET start_ts=?,end_ts=?,block_start=?,block_end=?,resource_id=?,updated_at=? WHERE id=?")
+      db.prepare("UPDATE bookings SET seq=seq+1, start_ts=?,end_ts=?,block_start=?,block_end=?,resource_id=?,updated_at=? WHERE id=?")
         .run(start, end, start - service.buffer_before * MIN, end + service.buffer_after * MIN, hit.resource_id, Date.now(), id);
       db.prepare("DELETE FROM reminders_sent WHERE booking_id=?").run(id);
     });
@@ -136,7 +136,7 @@ function make(app) {
       const service = getService.get(b.service_id);
       if (!slots.check(service, b.start_ts, { force: true, ignoreBooking: id })) throw new U.HttpError(409, "Le créneau a été repris : impossible de rétablir ce rendez-vous.");
     }
-    db.prepare("UPDATE bookings SET status=?, updated_at=? WHERE id=?").run(status, Date.now(), id);
+    db.prepare("UPDATE bookings SET status=?, seq=seq+1, updated_at=? WHERE id=?").run(status, Date.now(), id);
     const v = getById(id);
     app.audit.log(ctx, "booking.status", { type: "booking", id }, { ref: v.ref, status });
     app.hooks.emit("booking.status", { booking: v });

@@ -19,18 +19,40 @@ function make(app) {
   const manageUrl = (token) => `${cfg.publicUrl}/booking/${token}`;
   const LOC = { onsite: "Sur place", phone: "Par téléphone", visio: "En visioconférence", customer: "À votre adresse" };
 
-  function ics(b, method = "PUBLISH") {
-    const z = (ms) => new Date(ms).toISOString().replace(/[-:]/g, "").replace(/\.\d+Z/, "Z");
-    const t = (s) => String(s).replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+  const z = (ms) => new Date(ms).toISOString().replace(/[-:]/g, "").replace(/\.\d+Z/, "Z");
+  const esc = (s) => String(s).replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r\n|\r|\n/g, "\\n");
+  /** Pliage RFC 5545 : 75 octets au plus par ligne (espace de continuation compris), sans couper un caractère UTF-8. */
+  function fold(line) {
+    const out = []; let cur = "", n = 0, limit = 75;
+    for (const ch of line) {
+      const w = Buffer.byteLength(ch);
+      if (n + w > limit) { out.push(cur); cur = " "; n = 1; limit = 75; }
+      cur += ch; n += w;
+    }
+    out.push(cur);
+    return out.join("\r\n");
+  }
+  const organizerAddr = () => { const f = (smtpConfig() || {}).from || ""; const m = /<([^>]+)>/.exec(f) || [null, f]; return U.validEmail(m[1]) ? m[1] : "noreply@" + new URL(cfg.publicUrl).hostname; };
+  /** Lignes VEVENT. METHOD:PUBLISH (flux) n'a ni ORGANIZER ni ATTENDEE ; REQUEST/CANCEL (courriel, téléchargement) les portent. */
+  function vevent(b, method) {
     const loc = b.visio_url || b.service.location_detail || LOC[b.service.location] || "";
-    const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", `PRODID:-//rdv//FR`, `METHOD:${method}`, "BEGIN:VEVENT", `UID:${b.ref}@${new URL(cfg.publicUrl).hostname}`, `DTSTAMP:${z(Date.now())}`,
-      `DTSTART:${z(b.start)}`, `DTEND:${z(b.end)}`, `SUMMARY:${t(b.service.name + " — " + brand())}`, `LOCATION:${t(loc)}`, `DESCRIPTION:${t("Référence " + b.ref)}`,
-      `STATUS:${b.status === "cancelled" ? "CANCELLED" : "CONFIRMED"}`, "END:VEVENT", "END:VCALENDAR"];
-    return lines.map((l) => { const out = []; let s = l; while (Buffer.byteLength(s) > 74) { out.push(s.slice(0, 74)); s = " " + s.slice(74); } out.push(s); return out.join("\r\n"); }).join("\r\n") + "\r\n";
+    const seq = Number.isInteger(b.sequence) && b.sequence > 0 ? b.sequence : 0;
+    const l = ["BEGIN:VEVENT", `UID:${b.ref}@${new URL(cfg.publicUrl).hostname}`, `DTSTAMP:${z(b.updated_at || b.created_at || Date.now())}`, `SEQUENCE:${seq}`,
+      `DTSTART:${z(b.start)}`, `DTEND:${z(b.end)}`, `SUMMARY:${esc(b.service.name + " — " + brand())}`, `LOCATION:${esc(loc)}`, `DESCRIPTION:${esc("Référence " + b.ref)}`,
+      `STATUS:${method === "CANCEL" || b.status === "cancelled" ? "CANCELLED" : "CONFIRMED"}`];
+    if (method !== "PUBLISH") { l.push(`ORGANIZER;CN="${param(brand())}":mailto:${organizerAddr()}`); if (U.validEmail(b.email)) l.push(`ATTENDEE;CN="${param(b.name || b.email)}";ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION:mailto:${b.email}`); }
+    l.push("END:VEVENT");
+    return l;
+  }
+  const param = (v) => String(v).replace(/[\x00-\x1f\x7f"]/g, " ");
+  const crlf = (lines) => lines.map(fold).join("\r\n") + "\r\n";
+  /** Objet iTIP : REQUEST (création, déplacement), CANCEL (annulation, SEQUENCE déjà incrémenté en base), PUBLISH (flux). */
+  function ics(b, method) {
+    method = method || (b.status === "cancelled" ? "CANCEL" : "REQUEST");
+    return crlf(["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//rdv//FR", "CALSCALE:GREGORIAN", `METHOD:${method}`, ...vevent(b, method), "END:VCALENDAR"]);
   }
   function icsFeed(rows) {
-    const body = rows.map((b) => ics(b).split("\r\n").filter((l) => !/^(BEGIN|END):VCALENDAR|^VERSION|^PRODID|^METHOD/.test(l) && l !== "").join("\r\n")).join("\r\n");
-    return `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//rdv//FR\r\nX-WR-CALNAME:${brand()}\r\n${body}${body ? "\r\n" : ""}END:VCALENDAR\r\n`;
+    return crlf(["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//rdv//FR", "CALSCALE:GREGORIAN", "METHOD:PUBLISH", `X-WR-CALNAME:${esc(brand())}`, ...rows.flatMap((b) => vevent(b, "PUBLISH")), "END:VCALENDAR"]);
   }
 
   function queue(to, subject, body, opts = {}) {
