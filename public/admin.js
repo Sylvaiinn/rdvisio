@@ -142,10 +142,12 @@ const itemRow = (b) => h("div", { class: "item" }, h("div", { class: "t" }, h("b
   b.visio_url ? h("span", { class: "badge done", title: "Visioconférence" }, icon("video")) : null, h("button", { class: "ghost", "aria-label": "Détails", on: { click: () => bookingDetail(b.id) } }, icon("right")));
 async function dashboard(el) {
   const d = await api("GET", "/api/admin/dashboard");
+  d.busy_stale = 0; if (SETTINGS.busy_enabled && isAdmin()) { try { d.busy_stale = (await api("GET", "/api/admin/busy")).stale; } catch {} }
   const s = d.stats30, n = d.statsNext30;
   const wdMax = Math.max(1, ...n.weekday);
   const hello = new Intl.DateTimeFormat("fr-FR", { weekday: "long", day: "numeric", month: "long", timeZone: d.tz }).format(new Date());
   mount(el, pageHead("Bonjour " + ME.name.split(" ")[0] + "", hello.charAt(0).toUpperCase() + hello.slice(1), h("button", { class: "primary", on: { click: () => newBooking() } }, icon("plus"), "Nouveau rendez-vous")),
+    d.busy_stale ? h("div", { class: "notice warn" }, icon("alert"), h("div", {}, `${d.busy_stale} calendrier(s) externe(s) non synchronisé(s) depuis longtemps : les derniers événements connus sont utilisés. `, h("a", { href: "#resources" }, "Voir l'état"))) : null,
     !APPINFO.smtp ? h("div", { class: "notice warn" }, icon("alert"), h("div", {}, "L'envoi d'e-mails n'est pas configuré : les clients ne reçoivent ni confirmation ni rappel. ", h("a", { href: "#email" }, "Configurer les courriels"))) : null,
     !SERVICES.length ? h("div", { class: "card" }, h("h2", {}, "Démarrage rapide"), h("p", { class: "muted" }, "Aucun service n'existe encore. Partez d'un modèle métier prêt à l'emploi, ou créez vos services un par un."), h("div", { class: "row fit" }, h("a", { class: "btn primary", href: "#settings" }, icon("sparkles"), "Choisir un modèle"), h("a", { class: "btn", href: "#services" }, "Créer un service"))) : null,
     h("div", { class: "stats" }, [["calendar", "À venir (30 jours)", n.confirmed], ["check", "Réalisés (30 jours)", s.done + s.confirmed], ["ban", "Annulés (30 jours)", s.cancelled], ["trend", "Taux d'absence", Math.round(s.noshow_rate * 100) + " %"]].map(([ic, l, v]) => h("div", { class: "stat" }, h("div", { class: "ic" }, icon(ic)), h("span", { class: "l" }, l), h("b", {}, v)))),
@@ -323,8 +325,45 @@ async function resourcesPage(el) {
     h("div", { class: "card" }, h("div", { class: "bar" }, h("h2", {}, "Indisponibilités (congés, absences)"), h("button", { on: { click: () => excEditor() } }, "+ Bloquer une période")),
       exc.length ? h("table", {}, h("tbody", {}, exc.map((x) => h("tr", {}, h("td", {}, fmtShortDay(x.start_ts) + " " + fmtTime(x.start_ts) + " → " + fmtShortDay(x.end_ts) + " " + fmtTime(x.end_ts)), h("td", {}, x.reason, h("div", { class: "muted small" }, x.resource_id ? (RESOURCES.find((r) => r.id === x.resource_id) || {}).name : "Tous les agendas")),
         h("td", { class: "right" }, h("button", { class: "link", on: { click: () => run(async () => { await api("DELETE", "/api/admin/exceptions/" + x.id); resourcesPage(el); }) } }, "Retirer")))))) : h("p", { class: "muted" }, "Aucune période bloquée.")),
-    h("div", { class: "card", id: "closures" }));
+    h("div", { class: "card", id: "closures" }), isAdmin() ? h("div", { class: "card", id: "busy" }) : null);
   closuresCard($("#closures", el), U_YEAR());
+  if (isAdmin()) busyCard($("#busy", el));
+}
+/* ---------- calendriers externes (occupation en lecture, ICS) ---------- */
+const BUSY_FREQ = [[15, "15 minutes"], [30, "30 minutes"], [60, "1 heure"], [180, "3 heures"], [360, "6 heures"], [720, "12 heures"], [1440, "24 heures"]];
+async function busyCard(el) {
+  const B = await api("GET", "/api/admin/busy");
+  const redraw = () => busyCard(el);
+  const setting = (k, v) => run(async () => { await api("PUT", "/api/admin/settings", { [k]: v }); SETTINGS[k] = v; redraw(); });
+  const statusOf = (c) => !c.last_attempt ? h("span", { class: "muted small" }, "Jamais synchronisé")
+    : c.last_status === "error" ? h("span", { class: "badge cancelled" }, "Échec : " + (c.last_error || "erreur"))
+    : h("span", { class: "badge done" }, c.last_status === "partial" ? "Partiel" : "OK");
+  const rows = B.items.map((c) => h("tr", {},
+    h("td", {}, h("b", {}, c.label), h("div", { class: "muted small" }, c.url_masked)),
+    h("td", {}, c.resource_id ? (RESOURCES.find((r) => r.id === c.resource_id) || {}).name : "Tous les agendas", c.active ? null : h("div", { class: "muted small" }, "désactivé")),
+    h("td", {}, statusOf(c), h("div", { class: "muted small" }, c.last_sync ? `${fmtShortDay(c.last_sync)} ${fmtTime(c.last_sync)} · ${c.last_count} événement(s)` : ""), c.stale ? h("div", { class: "notice warn" }, icon("alert"), "Cache périmé : dernière synchro réussie trop ancienne.") : null),
+    h("td", { class: "right" },
+      h("button", { class: "link", on: { click: () => run(async () => { const r = await api("POST", `/api/admin/busy/calendars/${c.id}/sync`, {}); toast(r.last_status === "error" ? "Échec : " + r.last_error : "Synchronisé.", r.last_status === "error"); redraw(); }) } }, "Actualiser"), " ",
+      h("button", { class: "link", on: { click: () => run(async () => { await api("PATCH", "/api/admin/busy/calendars/" + c.id, { active: !c.active }); redraw(); }) } }, c.active ? "Désactiver" : "Activer"), " ",
+      h("button", { class: "link", on: { click: () => { if (confirm("Supprimer ce calendrier externe ?")) run(async () => { await api("DELETE", "/api/admin/busy/calendars/" + c.id); redraw(); }); } } }, "Supprimer"))));
+  mount(el, h("div", { class: "bar" }, h("h2", {}, "Calendriers externes (occupation)"), B.enabled ? h("button", { on: { click: () => busyEditor(redraw) } }, "+ Ajouter") : null),
+    h("p", { class: "muted" }, "Importe des calendriers au format ICS (lien d'abonnement, sans connexion OAuth) en lecture seule : les événements occupés bloquent les créneaux de l'agenda choisi, ou de tous les agendas. Le lien est chiffré et n'est plus jamais affiché."),
+    B.stale ? h("div", { class: "notice warn" }, icon("alert"), `${B.stale} calendrier(s) externe(s) n'ont pas été synchronisés depuis plus de 3 fois la fréquence. Les derniers événements connus continuent de bloquer les créneaux ; les réservations ne sont pas bloquées.`) : null,
+    h("div", { class: "row" },
+      h("label", { style: "font-weight:400;display:flex;align-items:center" }, h("input", { type: "checkbox", checked: B.enabled, on: { change: (e) => setting("busy_enabled", e.target.checked) } }), "Activer l'import"),
+      field("Actualisation", h("select", { on: { change: (e) => setting("busy_refresh_min", +e.target.value) } }, BUSY_FREQ.map(([v, l]) => h("option", { value: v, selected: v === B.refresh_min }, l)))),
+      h("label", { style: "font-weight:400;display:flex;align-items:center" }, h("input", { type: "checkbox", checked: B.allow_private, on: { change: (e) => { if (!e.target.checked || confirm("Autoriser les adresses privées et HTTP ? Le serveur pourra interroger votre réseau local (jamais les adresses de métadonnées cloud).")) setting("busy_allow_private", e.target.checked); else e.target.checked = false; } } }), "Autoriser les URL privées (réseau local, HTTP)")),
+    B.items.length ? h("table", {}, h("tbody", {}, rows)) : h("p", { class: "muted" }, B.enabled ? "Aucun calendrier externe." : "Import désactivé."));
+}
+function busyEditor(done) {
+  const out = h("div", { class: "muted small" });
+  const f = h("form", { on: { submit: (e) => e.preventDefault() } }, field("Libellé", inp("label", "", { required: true, maxlength: 80 })), field("Adresse du calendrier (ICS / webcal)", inp("url", "", { type: "password", autocomplete: "off", required: true, placeholder: "https://…/calendrier.ics" }), "Elle sera chiffrée et masquée après enregistrement."),
+    field("Bloque", sel("resource_id", [["", "Tous les agendas"], ...RESOURCES.map((r) => [r.id, r.name])], "")), out);
+  const acts = [
+    { label: "Tester", on: null, run: async () => { const d = fd(f); out.textContent = "Test en cours…"; try { const r = await api("POST", "/api/admin/busy/test", { url: d.url }); out.textContent = r.ok ? `Succès : ${r.events} événement(s) occupé(s) trouvé(s) (-1 à +120 jours).` : "Échec : " + r.error; } catch (e) { out.textContent = e.message; } return false; } },
+    { label: "Enregistrer", class: "primary", run: async () => { const d = fd(f); try { await api("POST", "/api/admin/busy/calendars", { label: d.label, url: d.url, resource_id: d.resource_id || null }); toast("Ajouté."); done(); } catch (e) { toast(e.message, true); return false; } } },
+  ];
+  modal("Ajouter un calendrier externe", f, acts);
 }
 function resourceEditor(r = null) {
   const n = !r; r = r || { name: "", kind: "person", color: "#5b4cf5", active: true, priority: 0, availability: [{ weekday: 1, start: "09:00", end: "12:00" }, { weekday: 1, start: "14:00", end: "18:00" }] };

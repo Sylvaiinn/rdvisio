@@ -13,6 +13,7 @@ function build(overrides = {}) {
   app.audit = require("./audit").make(db, cfg, { onEvent: (ev) => app.hooks.siem(ev) });
   app.slots = require("./slots").make(db, app.settings);
   app.closures = app.slots.closures;
+  app.busy = require("./busy").make(app);
   app.mail = require("./mail").make(app);
   app.bookings = require("./bookings").make(app);
   app.waitlist = require("./waitlist").make(app);
@@ -22,6 +23,7 @@ function build(overrides = {}) {
   const router = createRouter();
   require("./routes-public").register(app, router);
   require("./routes-admin").register(app, router);
+  require("./busy").register(app, router);
   app.mcp = require("./mcp").make(app);
   app.mcp.register(router);
   app.server = createApp(app, router);
@@ -33,6 +35,7 @@ function build(overrides = {}) {
     every(60000, () => app.mail.reminders());
     every(60000, () => app.waitlist.sweep());
     every(20000, () => app.hooks.deliver());
+    every(60000, () => app.busy.tick());
     every(3600000, () => { app.audit.purge(); app.mail.purge(); app.hooks.purge(); app.limiter.gc(); });
     every(86400000, () => app.rgpd.purge());
     if (cfg.backupAuto) every(86400000, () => require("./backup").backup(app));

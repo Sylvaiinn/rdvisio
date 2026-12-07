@@ -29,6 +29,9 @@ const DEFAULTS = {
   rgpd_self_erase: false,     // lien « supprimer mes données » sur la page de gestion
   holiday_country: "",       // code pays de la liste intégrée (vide = aucun férié)
   holiday_reopened: [],       // identifiants de fériés laissés ouverts
+  busy_enabled: false,        // occupation externe : import de calendriers ICS en lecture
+  busy_refresh_min: 60,       // fréquence d'actualisation (15 min à 24 h)
+  busy_allow_private: false,  // autoriser les URL privées / HTTP (réseau local)
 };
 const VALIDATE = {
   brand_name: (v) => typeof v === "string" && v.length <= 80,
@@ -59,6 +62,9 @@ const VALIDATE = {
   rgpd_self_erase: (v) => typeof v === "boolean",
   holiday_country: (v) => typeof v === "string" && (v === "" || require("./holidays").validCountry(v)),
   holiday_reopened: (v) => Array.isArray(v) && v.length <= 200 && v.every((x) => typeof x === "string" && /^[a-z0-9-]{1,40}$/.test(x)),
+  busy_enabled: (v) => typeof v === "boolean",
+  busy_refresh_min: (v) => Number.isInteger(v) && v >= 15 && v <= 1440,
+  busy_allow_private: (v) => typeof v === "boolean",
 };
 function make(db) {
   const get = db.prepare("SELECT value FROM settings WHERE key=?");

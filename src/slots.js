@@ -9,6 +9,13 @@ function make(db, settings) {
   const qLinked = db.prepare("SELECT COUNT(*) c FROM service_resources WHERE service_id=?");
   const qAvail = db.prepare("SELECT weekday,start_min,end_min FROM availability WHERE resource_id=?");
   const qExc = db.prepare("SELECT resource_id,start_ts,end_ts FROM exceptions WHERE end_ts > ? AND start_ts < ?");
+  const qExt = db.prepare("SELECT c.resource_id, e.start_ts, e.end_ts FROM external_events e JOIN calendars_external c ON c.id=e.calendar_id WHERE c.active=1 AND e.transp='OPAQUE' AND e.end_ts > ? AND e.start_ts < ?");
+  /** Indisponibilités saisies + occupation externe (cache local : une erreur de synchro ne bloque jamais). */
+  function excFor(lo, hi) {
+    const exc = qExc.all(lo, hi);
+    if (!settings.get("busy_enabled")) return exc;
+    try { return exc.concat(qExt.all(lo, hi)); } catch { return exc; }
+  }
   const qBook = db.prepare("SELECT b.id,b.service_id,b.resource_id,b.seats,b.start_ts,b.end_ts,b.block_start,b.block_end,(SELECT group_concat(resource_id) FROM booking_resources WHERE booking_id=b.id) rids FROM bookings b WHERE b.status='confirmed' AND b.block_end > ? AND b.block_start < ?");
   // places retenues pour un inscrit de la liste d'attente (mode « premier inscrit ») : elles ne sont plus libres pour les autres
   const qHold = db.prepare("SELECT id,service_id,seats,slot_start,slot_end,block_start,block_end,hold_resources FROM waitlist WHERE status='offered' AND expires_at IS NOT NULL AND expires_at > ? AND slot_start IS NOT NULL AND block_end > ? AND block_start < ?");
@@ -52,7 +59,7 @@ function make(db, settings) {
     const l = U.addDays(f, days);
     const rangeEnd = U.zonedToUtc(l.y, l.m, l.d, 0, 0, tz);
     const lo = rangeStart - 864e5, hi = rangeEnd + 864e5;
-    const exc = qExc.all(lo, hi);
+    const exc = excFor(lo, hi);
     const books = loadBooks(lo, hi, opts, now);
     const closed = closures.closedSet(f, days);
     // par ressource : début candidat -> état d'occupation
@@ -130,13 +137,13 @@ function make(db, settings) {
       if (!hit) return null;
       if (opts.resourceId && !all) {
         // revalide pour la ressource demandée
-        const exc = qExc.all(start - 864e5, start + 864e5), books = loadBooks(start - 864e5, start + 864e5, opts, now);
+        const exc = excFor(start - 864e5, start + 864e5), books = loadBooks(start - 864e5, start + 864e5, opts, now);
         const st = usage(service, opts.resourceId, start, exc, books, seats);
         return st.free ? { resource_id: opts.resourceId, resource_ids: [opts.resourceId], spots: st.spotsLeft } : null;
       }
       return hit;
     }
-    const exc = qExc.all(start - 864e5, start + 864e5), books = loadBooks(start - 864e5, start + 864e5, opts, now);
+    const exc = excFor(start - 864e5, start + 864e5), books = loadBooks(start - 864e5, start + 864e5, opts, now);
     if (all) {
       const sts = resources.map((r) => usage(service, r.id, start, exc, books, seats));
       return sts.every((x) => x.free) ? { resource_id: resources[0].id, resource_ids: resources.map((r) => r.id), spots: Math.min(...sts.map((x) => x.spotsLeft)) } : null;

@@ -404,6 +404,7 @@ function register(app, router) {
     const ctx = A(c, "config:write");
     const b = c.body || {}; const keys = Object.keys(b);
     for (const k of keys) { if (k === "ical_token") throw new U.HttpError(400, "Réglage inconnu."); }
+    if (keys.includes("busy_allow_private") && c.token) throw new U.HttpError(403, "Réservé à la session web.");
     tx(db, () => { for (const k of keys) settings.set(k, b[k]); });
     audit.log(ctx, "settings.updated", { type: "settings" }, { keys });
     c.json(200, { settings: settings.all() });
