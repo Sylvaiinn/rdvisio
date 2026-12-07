@@ -5,6 +5,7 @@ if (qs.get("embed")) document.body.classList.add("embed");
 let CFG = null, S = null; // S : état du parcours
 
 const MONTHS_CACHE = new Map();
+const OFFER = qs.get("offer") || ""; // lien personnel d'une offre de liste d'attente
 const monthKey = (y, m) => `${y}-${pad(m)}`;
 const firstOf = (key) => key + "-01";
 
@@ -50,22 +51,23 @@ function home() {
 /* ---------- service : calendrier, horaires, formulaire ---------- */
 async function loadMonth() {
   const key = S.ym, ck = S.svc.slug + ":" + key;
-  if (MONTHS_CACHE.has(ck)) { S.slots = MONTHS_CACHE.get(ck); return; }
+  if (MONTHS_CACHE.has(ck)) { S.slots = MONTHS_CACHE.get(ck).slots; S.full = MONTHS_CACHE.get(ck).full; return; }
   const [y, m] = key.split("-").map(Number);
   const first = firstOf(key), from = first < todayKey() ? todayKey() : first;
   const nd = new Date(Date.UTC(y, m, 0)).getUTCDate(); // jours du mois
   const days = Math.max(1, nd - (Number(from.slice(8)) - 1));
-  const r = await api("GET", `/api/public/services/${S.svc.slug}/slots?from=${from}&days=${Math.min(days, 62)}`);
-  MONTHS_CACHE.set(ck, r.slots); S.slots = r.slots;
+  const r = await api("GET", `/api/public/services/${S.svc.slug}/slots?from=${from}&days=${Math.min(days, 62)}` + (OFFER ? `&offer=${encodeURIComponent(OFFER)}` : ""));
+  MONTHS_CACHE.set(ck, { slots: r.slots, full: r.full || [] }); S.slots = r.slots; S.full = r.full || [];
 }
 async function pick() {
   S.step = S.slot ? 3 : 2;
   render();
   try { await loadMonth(); } catch (e) { return mount($("#main"), notice(e.message)); }
   const byDay = daysMap();
-  if (!S.day || !byDay.has(S.day)) { if (!S.slot) S.day = [...byDay.keys()][0] || null; }
+  if (!S.day || (!byDay.has(S.day) && !fullMap().has(S.day))) { if (!S.slot) S.day = [...byDay.keys()][0] || null; }
   render();
 }
+const fullMap = () => { const m = new Map(); for (const x of S.full || []) { const k = dayKey(x.start); (m.get(k) || m.set(k, []).get(k)).push(x); } return m; };
 const daysMap = () => { const m = new Map(); for (const x of S.slots) { const k = dayKey(x.start); (m.get(k) || m.set(k, []).get(k)).push(x); } return m; };
 
 function infoPanel() {
@@ -89,7 +91,7 @@ function render() {
 
 function calendar() {
   const [y, m] = S.ym.split("-").map(Number);
-  const byDay = daysMap();
+  const byDay = daysMap(), fullDays = CFG.waitlist ? fullMap() : new Map();
   const monthName = fmt(Date.UTC(y, m - 1, 15), { month: "long", year: "numeric" }, "UTC");
   const lead = (new Date(Date.UTC(y, m - 1, 1)).getUTCDay() + 6) % 7; // lundi = 0
   const nd = new Date(Date.UTC(y, m, 0)).getUTCDate();
@@ -98,13 +100,14 @@ function calendar() {
   const grid = h("div", { class: "cal", role: "grid", "aria-label": monthName }, ["lun", "mar", "mer", "jeu", "ven", "sam", "dim"].map((d) => h("div", { class: "dow" }, d)));
   for (let i = 0; i < lead; i++) grid.append(h("div", { class: "day out" }));
   for (let d = 1; d <= nd; d++) {
-    const key = `${S.ym}-${pad(d)}`, has = byDay.has(key);
-    grid.append(h("button", { class: "day" + (has ? " has" : "") + (S.day === key ? " sel" : "") + (key === today ? " today" : ""), disabled: !has, "aria-label": fmtDay(zoned(y, m, d, 12, 0)) + (has ? "" : " : indisponible"), "aria-pressed": has ? String(S.day === key) : null, on: { click: () => { S.day = key; render(); } } }, String(d)));
+    const key = `${S.ym}-${pad(d)}`, has = byDay.has(key), isFull = !has && fullDays.has(key), on = has || isFull;
+    grid.append(h("button", { class: "day" + (has ? " has" : "") + (isFull ? " full" : "") + (S.day === key ? " sel" : "") + (key === today ? " today" : ""), disabled: !on, "aria-label": fmtDay(zoned(y, m, d, 12, 0)) + (has ? "" : isFull ? " : complet, liste d'attente possible" : " : indisponible"), "aria-pressed": on ? String(S.day === key) : null, on: { click: () => { S.day = key; render(); } } }, String(d)));
   }
-  const list = S.day && byDay.get(S.day);
-  const times = h("div", { class: "times" }, list ? [h("h3", {}, fmtDay(list[0].start)), list.map((x) => h("button", { class: "time", on: { click: () => { S.slot = x; pick(); } } }, fmtTime(x.start), x.spots ? h("small", {}, `${x.spots} pl.`) : null))]
+  const list = S.day && byDay.get(S.day), fullList = S.day && fullDays.get(S.day);
+  const times = h("div", { class: "times" }, list || fullList ? [h("h3", {}, fmtDay((list || fullList)[0].start)), (list || []).map((x) => h("button", { class: "time", on: { click: () => { S.slot = x; pick(); } } }, fmtTime(x.start), x.spots ? h("small", {}, `${x.spots} pl.`) : null)),
+      (fullList || []).map((x) => h("button", { class: "time", disabled: true, "aria-label": fmtTime(x.start) + " : complet" }, fmtTime(x.start), h("small", {}, "complet")))]
     : [h("div", { class: "empty" }, icon("calendar"), h("span", {}, S.slots.length ? "Choisissez un jour en couleur." : "Aucun créneau ce mois-ci."))]);
-  const wl = CFG.waitlist && !S.slots.length ? waitlist() : null;
+  const wl = CFG.waitlist && (!S.slots.length || (S.day && fullDays.has(S.day))) ? waitlist() : null; // jour ou créneau complet, pas seulement mois vide
   return h("div", {}, h("h2", {}, "Choisissez une date"),
     h("div", { class: "pickgrid" }, h("div", {}, h("div", { class: "cal-head" }, h("h3", {}, monthName), h("div", { class: "cal-nav" },
       h("button", { "aria-label": "Mois précédent", disabled: S.ym <= minYm, on: { click: () => shiftMonth(-1) } }, icon("left")), h("button", { "aria-label": "Mois suivant", disabled: S.ym >= maxYm, on: { click: () => shiftMonth(1) } }, icon("right")))), grid), times),
@@ -112,21 +115,31 @@ function calendar() {
 }
 async function shiftMonth(d) { const [y, m] = S.ym.split("-").map(Number); const n = new Date(Date.UTC(y, m - 1 + d, 1)); S.ym = monthKey(n.getUTCFullYear(), n.getUTCMonth() + 1); S.day = null; render(); try { await loadMonth(); } catch (e) { return toast(e.message, true); } const bd = daysMap(); S.day = [...bd.keys()][0] || null; render(); }
 
+const dayLabel = (k) => { const [yy, mm, dd] = k.split("-").map(Number); return fmtDay(zoned(yy, mm, dd, 12, 0)); };
 function waitlist() {
   const f = h("form", { class: "notice", on: { submit: async (e) => {
     e.preventDefault(); const d = new FormData(f);
-    try { await api("POST", "/api/public/waitlist", { slug: S.svc.slug, date: S.day || todayKey(), name: d.get("name"), email: d.get("email"), website: d.get("website"), ticket: CFG.ticket }); mount(f, icon("check"), "Vous serez prévenu par e-mail si une place se libère."); }
+    try { await api("POST", "/api/public/waitlist", { slug: S.svc.slug, date: S.day || todayKey(), seats: +d.get("seats") || 1, name: d.get("name"), email: d.get("email"), website: d.get("website"), ticket: CFG.ticket }); mount(f, icon("check"), "Vous serez prévenu par e-mail si une place se libère."); }
     catch (err) { toast(err.message, true); CFG = await api("GET", "/api/public/config"); }
-  } } }, h("div", { style: "flex:1" }, h("strong", {}, "Complet ? Prévenez-moi si une place se libère"), h("div", { class: "row mid", style: "margin-top:8px" }, h("input", { name: "name", placeholder: "Nom", required: true, "aria-label": "Nom" }), h("input", { name: "email", type: "email", placeholder: "E-mail", required: true, "aria-label": "E-mail" }),
+  } } }, h("div", { style: "flex:1" }, h("strong", {}, S.day ? `Complet le ${dayLabel(S.day)} ? Prévenez-moi si une place se libère` : "Complet ? Prévenez-moi si une place se libère"), h("div", { class: "row mid", style: "margin-top:8px" }, S.svc.max_seats > 1 ? h("select", { name: "seats", "aria-label": "Nombre de places" }, Array.from({ length: S.svc.max_seats }, (_, i) => h("option", { value: i + 1 }, `${i + 1} place${i ? "s" : ""}`))) : null, h("input", { name: "name", placeholder: "Nom", required: true, "aria-label": "Nom" }), h("input", { name: "email", type: "email", placeholder: "E-mail", required: true, "aria-label": "E-mail" }),
     h("div", { class: "hp", "aria-hidden": "true" }, h("input", { name: "website", tabindex: "-1", autocomplete: "off" })), h("button", {}, "M'avertir"))));
   return f;
 }
 
+function seatPicker() {
+  const s = S.svc, max = Math.min(s.max_seats || 1, S.slot.spots || s.max_seats || 1);
+  if (max < 2) return null;
+  const tot = h("span", { class: "muted small", id: "bk-total" }, s.price_cents > 0 ? money(s.price_cents, s.currency) : "");
+  const sel = h("select", { id: "bk-seats", name: "seats", on: { change: () => { tot.textContent = s.price_cents > 0 ? `${sel.value} × ${money(s.price_cents, s.currency)} = ${money(s.price_cents * sel.value, s.currency)}` : ""; } } },
+    Array.from({ length: max }, (_, i) => h("option", { value: i + 1 }, String(i + 1))));
+  return h("div", { class: "seatpick" }, h("label", { for: "bk-seats" }, "Nombre de places"), sel, " ", tot);
+}
 function form() {
   const s = S.svc, v = CFG.vocab;
   const f = h("form", { id: "bk-form", on: { submit: submit } },
     h("h2", {}, "Vos coordonnées"),
     h("div", { class: "chosen" }, icon("calendar"), fmtFull(S.slot.start)),
+    seatPicker(),
     h("div", { class: "form-grid" },
       h("div", {}, h("label", { for: "bk-name" }, "Nom et prénom"), h("input", { id: "bk-name", name: "name", required: true, minLength: 2, maxLength: 120, autocomplete: "name" })),
       h("div", {}, h("label", { for: "bk-email" }, "E-mail"), h("input", { id: "bk-email", name: "email", type: "email", required: true, autocomplete: "email" })),
@@ -147,7 +160,7 @@ async function submit(e) {
   const answers = {}; for (const q of S.svc.questions) answers[q.id] = d.get("q_" + q.id) || "";
   btn.disabled = true;
   try {
-    const r = await api("POST", "/api/public/bookings", { slug: S.svc.slug, start: S.slot.start, name: d.get("name"), email: d.get("email"), phone: d.get("phone"), notes: d.get("notes"), answers, website: d.get("website"), ticket: CFG.ticket });
+    const r = await api("POST", "/api/public/bookings", { slug: S.svc.slug, start: S.slot.start, name: d.get("name"), email: d.get("email"), phone: d.get("phone"), notes: d.get("notes"), answers, seats: +d.get("seats") || 1, offer: OFFER || undefined, website: d.get("website"), ticket: CFG.ticket });
     MONTHS_CACHE.clear(); done(r);
   } catch (err) {
     mount($("#bk-err"), notice(err.message)); btn.disabled = false;
@@ -162,7 +175,7 @@ function done(r) {
     h("div", { class: "top" }, h("div", { class: "okmark" }, icon("check")), h("h2", {}, v.appointment[0].toUpperCase() + v.appointment.slice(1) + " confirmé"), h("p", {}, r.message + (CFG.email ? " Un e-mail de confirmation vous a été envoyé." : ""))),
     h("div", { class: "perf" }),
     h("div", { class: "body" }, h("div", { class: "rows" },
-      row("sparkles", b.service.name, `${b.service.duration_min} min · ${money(b.service.price_cents, b.service.currency)}`), row("calendar", fmtFull(b.start)), row(LOCICON[b.service.location] || "pin", LOC[b.service.location], b.service.location_detail),
+      row("sparkles", b.service.name, `${b.service.duration_min} min · ${b.seats > 1 ? `${b.seats} places · ${money(b.total_cents, b.service.currency)}` : money(b.service.price_cents, b.service.currency)}`), row("calendar", fmtFull(b.start)), row(LOCICON[b.service.location] || "pin", LOC[b.service.location], b.service.location_detail),
       b.visio_url ? row("video", "Visioconférence", h("a", { href: b.visio_url, rel: "noopener noreferrer" }, "Rejoindre la salle")) : null, row("key", "Référence", h("span", { class: "ref" }, b.ref))),
       h("div", { class: "acts" }, h("a", { class: "btn primary", href: `/booking/${r.token}` }, icon("pencil"), "Modifier ou annuler"), h("a", { class: "btn", href: `/booking/${r.token}/ics` }, icon("download"), "Ajouter à mon agenda")),
       h("p", { class: "muted small", style: "margin:16px 0 0" }, "Conservez cette page : le lien permet de modifier ou d'annuler sans compte." + (CFG.email ? " Il figure aussi dans l'e-mail." : ""))))));

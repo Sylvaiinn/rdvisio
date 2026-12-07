@@ -17,7 +17,7 @@ function render() {
         h("p", {}, h("span", { class: "badge " + b.status }, STATUS[b.status] || b.status))),
       h("div", { class: "perf" }),
       h("div", { class: "body" }, h("div", { class: "rows" },
-        row("sparkles", b.service.name, `${b.service.duration_min} min`), row("calendar", fmtFull(b.start)), row(LOCICON[b.service.location] || "pin", LOC[b.service.location], b.service.location_detail),
+        row("sparkles", b.service.name, `${b.service.duration_min} min` + (b.seats > 1 ? ` · ${b.seats} places` : "")), row("calendar", fmtFull(b.start)), row(LOCICON[b.service.location] || "pin", LOC[b.service.location], b.service.location_detail),
         b.visio_url && ok ? row("video", "Visioconférence", h("a", { href: b.visio_url, rel: "noopener noreferrer" }, "Rejoindre la salle")) : null, row("user", b.name), row("key", "Référence", h("span", { class: "ref" }, b.ref))),
         ok ? h("div", { class: "acts" }, h("a", { class: "btn", href: `/booking/${token}/ics` }, icon("download"), "Ajouter à mon agenda"),
           b.can_modify ? [h("button", { on: { click: () => { pickFrom = todayKey(); pickDay = null; showSlots(); } } }, icon("repeat"), "Déplacer"), h("button", { class: "danger", on: { click: cancel } }, icon("x"), "Annuler")] : null) : null,

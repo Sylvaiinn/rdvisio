@@ -12,7 +12,7 @@ function register(app, router) {
   const brandName = () => settings.get("brand_name") || cfg.appName;
   const svcPublic = (s) => ({
     slug: s.slug, name: s.name, description: s.description, duration_min: s.duration_min, price_cents: s.price_cents, currency: s.currency,
-    location: s.location, location_detail: s.location_detail, visio: s.visio_mode !== "none", capacity: s.capacity, require_phone: !!s.require_phone,
+    location: s.location, location_detail: s.location_detail, visio: s.visio_mode !== "none", capacity: s.capacity, max_seats: Math.max(1, Math.min(s.max_seats || 1, s.capacity || 1)), require_phone: !!s.require_phone,
     questions: JSON.parse(s.questions || "[]"), color: s.color, max_days_ahead: s.max_days_ahead,
     cancel_limit_hours: P.cancelLimitHours(s, settings), notice_hours: Math.ceil(P.noticeMin(s) / 60),
   });
@@ -61,8 +61,14 @@ function register(app, router) {
     const s = serviceBySlug(c.params.slug);
     if (!settings.get("public_enabled")) throw new U.HttpError(403, "Les réservations sont fermées.");
     const from = c.query.from || U.dateStr(U.localParts(Date.now(), settings.get("tz")));
-    const list = slots.getSlots(s, from, +c.query.days || 14);
-    c.json(200, { tz: settings.get("tz"), slots: list.map((x) => ({ start: x.start, end: x.end, spots: s.capacity > 1 ? x.spots : undefined })) });
+    const seats = Math.max(1, Math.floor(+c.query.seats) || 1);
+    let holdId;
+    if (c.query.offer) { try { holdId = app.waitlist.holdFor(c.query.offer).id; } catch { /* offre invalide ou expirée : créneaux publics seulement */ } }
+    const r = slots.getAllSlots(s, from, +c.query.days || 14, { seats, ignoreHold: holdId });
+    const out = { tz: settings.get("tz"), slots: r.free.map((x) => ({ start: x.start, end: x.end, spots: s.capacity > 1 ? x.spots : undefined })) };
+    // créneaux complets (hors fermetures) : permet de proposer la liste d'attente jour par jour
+    if (settings.get("waitlist_enabled")) out.full = r.full;
+    c.json(200, out);
   });
 
   router.post("/api/public/bookings", (c) => {
@@ -76,7 +82,9 @@ function register(app, router) {
     }
     const s = serviceBySlug(String(b.slug || ""));
     if (!limiter.hit("book:svc:" + s.id, 100, 3600000)) throw new U.HttpError(429, "Service momentanément saturé, réessayez plus tard.");
-    const r = bookings.create({ actorType: "public", ip: c.ip, label: String(b.email || "").toLowerCase() }, { service: s, start: b.start, name: b.name, email: b.email, phone: b.phone, notes: b.notes, answers: b.answers }, { source: "public" });
+    let holdId;
+    if (b.offer) holdId = app.waitlist.holdFor(String(b.offer)).id; // 410 si l'offre a expiré
+    const r = bookings.create({ actorType: "public", ip: c.ip, label: String(b.email || "").toLowerCase() }, { service: s, start: b.start, name: b.name, email: b.email, phone: b.phone, notes: b.notes, answers: b.answers, seats: b.seats }, { source: "public", holdId });
     c.json(201, { ref: r.booking.ref, token: r.token, manage_url: `${cfg.publicUrl}/booking/${r.token}`, booking: pubBooking(r.booking), message: settings.get("confirm_text") });
   });
 
@@ -84,7 +92,7 @@ function register(app, router) {
     const sv = db.prepare("SELECT * FROM services WHERE id=?").get(v.service.id);
     const lim = P.cancelLimitHours(sv, settings);
     return {
-      ref: v.ref, status: v.status, start: v.start, end: v.end, name: v.name, email: v.email, phone: v.phone, visio_url: v.visio_url, service: v.service,
+      ref: v.ref, status: v.status, start: v.start, end: v.end, seats: v.seats, total_cents: v.total_cents, name: v.name, email: v.email, phone: v.phone, visio_url: v.visio_url, service: v.service,
       can_modify: v.status === "confirmed" && v.start > Date.now() && (!lim || v.start - Date.now() >= lim * 3600000), cancel_limit_hours: lim,
     };
   }
@@ -99,7 +107,7 @@ function register(app, router) {
     const raw = byToken(c);
     const s = db.prepare("SELECT * FROM services WHERE id=?").get(raw.service_id);
     const from = c.query.from || U.dateStr(U.localParts(Date.now(), settings.get("tz")));
-    c.json(200, { tz: settings.get("tz"), slots: slots.getSlots(s, from, +c.query.days || 14, { ignoreBooking: raw.id }).map((x) => ({ start: x.start, end: x.end })) });
+    c.json(200, { tz: settings.get("tz"), slots: slots.getSlots(s, from, +c.query.days || 14, { ignoreBooking: raw.id, seats: raw.seats || 1 }).map((x) => ({ start: x.start, end: x.end })) });
   });
   router.post("/api/public/bookings/:token/cancel", (c) => {
     const raw = byToken(c);
@@ -132,12 +140,22 @@ function register(app, router) {
     if (!settings.get("waitlist_enabled")) throw new U.HttpError(403, "Liste d'attente désactivée.");
     if (!limiter.hit("wl:ip:" + c.ip, 10, 3600000)) throw new U.HttpError(429, "Trop de demandes.");
     const s = serviceBySlug(String(b.slug || ""));
-    const email = U.clean(b.email, 254).toLowerCase(), name = U.clean(b.name, 120);
-    if (!U.validEmail(email) || name.length < 2 || !U.parseDate(b.date)) throw new U.HttpError(400, "Informations invalides.");
-    if (db.prepare("SELECT 1 FROM waitlist WHERE service_id=? AND date=? AND email=? AND notified_at IS NULL").get(s.id, b.date, email)) return c.json(200, { ok: true });
-    db.prepare("INSERT INTO waitlist(service_id,date,name,email,created_at) VALUES(?,?,?,?,?)").run(s.id, b.date, name, email, Date.now());
-    app.audit.log({ actorType: "public", ip: c.ip, label: email }, "waitlist.joined", { type: "service", id: s.id }, { date: b.date });
-    c.json(201, { ok: true });
+    const r = app.waitlist.join({ actorType: "public", ip: c.ip, label: String(b.email || "").toLowerCase() }, s, { date: b.date, name: b.name, email: b.email, seats: b.seats });
+    c.json(r.created ? 201 : 200, { ok: true });
+  });
+  // lien personnel (désinscription / offre) reçu dans chaque courriel de liste d'attente
+  router.get("/waitlist/:token", (c) => c.file(path.join(pub, "waitlist.html")));
+  router.get("/api/public/waitlist/:token", (c) => {
+    if (!limiter.hit("wl:tok:" + c.ip, 60, 600000)) throw new U.HttpError(429, "Trop de requêtes.");
+    const w = app.waitlist.byToken(c.params.token);
+    if (!w) throw new U.HttpError(404, "Lien inconnu.");
+    const sv = db.prepare("SELECT slug,name FROM services WHERE id=?").get(w.service_id);
+    c.json(200, { entry: { status: w.status, date: w.date, expires_at: w.expires_at, seats: w.seats || 1 }, service: sv, tz: settings.get("tz"), name: brandName() });
+  });
+  router.post("/api/public/waitlist/:token/unsubscribe", (c) => {
+    if (!limiter.hit("wl:tok:" + c.ip, 60, 600000)) throw new U.HttpError(429, "Trop de requêtes.");
+    const v = app.waitlist.unsubscribe(c.params.token);
+    c.json(200, { ok: true, status: v.status });
   });
 
   // flux iCal du professionnel (jeton dans l'URL, régénérable depuis les réglages)

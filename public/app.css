@@ -218,3 +218,8 @@ main.login .login-head{text-align:center}main.login .login-head .logo{margin:0 a
 .pw-meter{display:flex;align-items:center;gap:10px;margin-top:6px;min-height:20px}
 .pw-bars{display:flex;gap:4px;flex:0 0 120px}.pw-seg{flex:1;height:5px;border-radius:3px;background:var(--line-strong)}
 .pw-label{font-size:.84rem;font-weight:500}
+
+.cal .day.full{color:var(--muted);background:repeating-linear-gradient(135deg,transparent 0 4px,color-mix(in srgb,var(--muted) 14%,transparent) 4px 5px)}
+.cal .day.full:disabled{opacity:1}
+.time:disabled small{opacity:.8}
+.seatpick{margin:14px 0}.seatpick select{width:auto;min-width:90px}

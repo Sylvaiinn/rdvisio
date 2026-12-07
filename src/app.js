@@ -15,6 +15,7 @@ function build(overrides = {}) {
   app.closures = app.slots.closures;
   app.mail = require("./mail").make(app);
   app.bookings = require("./bookings").make(app);
+  app.waitlist = require("./waitlist").make(app);
   app.rgpd = require("./rgpd").make(app);
   app.auth = require("./auth").make(app);
   app.sso = require("./sso").make(app);
@@ -30,6 +31,7 @@ function build(overrides = {}) {
     const every = (ms, fn) => { const t = setInterval(() => { Promise.resolve().then(fn).catch((e) => process.stderr.write(JSON.stringify({ type: "job_error", error: String(e.message) }) + "\n")); }, ms); t.unref(); timers.push(t); };
     every(15000, () => app.mail.flush());
     every(60000, () => app.mail.reminders());
+    every(60000, () => app.waitlist.sweep());
     every(20000, () => app.hooks.deliver());
     every(3600000, () => { app.audit.purge(); app.mail.purge(); app.hooks.purge(); app.limiter.gc(); });
     every(86400000, () => app.rgpd.purge());

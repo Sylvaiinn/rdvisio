@@ -8,11 +8,11 @@ const ms = { type: "integer", description: "Instant en millisecondes Unix (UTC)"
 const TOOLS = [
   { name: "list_services", scope: "read", description: "Liste les services réservables (durée, prix, lieu, capacité).", input: { type: "object", properties: {} }, ro: true },
   { name: "list_resources", scope: "read", description: "Liste les ressources (personnes, salles, matériel) et leurs horaires.", input: { type: "object", properties: {} }, ro: true },
-  { name: "find_slots", scope: "read", description: "Cherche les créneaux libres d'un service sur une période.", input: { type: "object", required: ["serviceId"], properties: { serviceId: { type: "integer" }, from: day, days: { type: "integer", minimum: 1, maximum: 31 } } }, ro: true },
+  { name: "find_slots", scope: "read", description: "Cherche les créneaux libres d'un service sur une période.", input: { type: "object", required: ["serviceId"], properties: { serviceId: { type: "integer" }, from: day, days: { type: "integer", minimum: 1, maximum: 31 }, seats: { type: "integer", minimum: 1 } } }, ro: true },
   { name: "list_bookings", scope: "read", description: "Liste les rendez-vous (filtres : période, statut, service, recherche texte).", input: { type: "object", properties: { from: ms, to: ms, status: { type: "string", enum: ["confirmed", "done", "noshow", "cancelled"] }, serviceId: { type: "integer" }, q: { type: "string" }, limit: { type: "integer", maximum: 200 } } }, ro: true },
   { name: "get_booking", scope: "read", description: "Lit un rendez-vous par identifiant.", input: { type: "object", required: ["id"], properties: { id: { type: "integer" } } }, ro: true },
   { name: "stats", scope: "read", description: "Statistiques sur une période : volumes, absences, répartition par jour et par heure.", input: { type: "object", properties: { from: ms, to: ms } }, ro: true },
-  { name: "create_booking", scope: "write", description: "Crée un rendez-vous. Par défaut aucun e-mail n'est envoyé au client (notify=false).", input: { type: "object", required: ["serviceId", "start", "name", "email"], properties: { serviceId: { type: "integer" }, start: ms, name: { type: "string" }, email: { type: "string" }, phone: { type: "string" }, notes: { type: "string" }, resourceId: { type: "integer" }, force: { type: "boolean", description: "Ignorer délais et horaires d'ouverture (jamais les conflits)" }, notify: { type: "boolean" } } } },
+  { name: "create_booking", scope: "write", description: "Crée un rendez-vous. Par défaut aucun e-mail n'est envoyé au client (notify=false).", input: { type: "object", required: ["serviceId", "start", "name", "email"], properties: { serviceId: { type: "integer" }, start: ms, name: { type: "string" }, email: { type: "string" }, phone: { type: "string" }, notes: { type: "string" }, seats: { type: "integer", minimum: 1, description: "Nombre de places (défaut 1, limité par max_seats du service)" }, resourceId: { type: "integer" }, force: { type: "boolean", description: "Ignorer délais et horaires d'ouverture (jamais les conflits)" }, notify: { type: "boolean" } } } },
   { name: "move_booking", scope: "write", description: "Déplace un rendez-vous vers un autre créneau. Aucun e-mail par défaut.", input: { type: "object", required: ["id", "start"], properties: { id: { type: "integer" }, start: ms, force: { type: "boolean" }, notify: { type: "boolean" } } } },
   { name: "cancel_booking", scope: "write", destructive: true, description: "Annule un rendez-vous (irréversible côté client). Aucun e-mail par défaut ; demander confirmation avant notify=true.", input: { type: "object", required: ["id"], properties: { id: { type: "integer" }, reason: { type: "string" }, notify: { type: "boolean" } } } },
   { name: "set_booking_status", scope: "write", description: "Marque un rendez-vous comme terminé (done) ou absent (noshow).", input: { type: "object", required: ["id", "status"], properties: { id: { type: "integer" }, status: { type: "string", enum: ["confirmed", "done", "noshow"] } } } },
@@ -32,13 +32,13 @@ function make(app) {
     return b;
   }
   const impl = {
-    list_services: (a, c) => db.prepare("SELECT id,slug,name,description,duration_min,price_cents,currency,location,visio_mode,capacity,active FROM services ORDER BY position,id").all().filter((s) => !c.token.serviceIds || c.token.serviceIds.includes(s.id)),
+    list_services: (a, c) => db.prepare("SELECT id,slug,name,description,duration_min,price_cents,currency,location,visio_mode,capacity,max_seats,require_all_resources,active FROM services ORDER BY position,id").all().filter((s) => !c.token.serviceIds || c.token.serviceIds.includes(s.id)),
     list_resources: () => db.prepare("SELECT id,name,kind,active FROM resources ORDER BY position,id").all(),
     find_slots: (a, c) => {
       guardService(c.token, a.serviceId);
       const s = db.prepare("SELECT * FROM services WHERE id=? AND active=1").get(+a.serviceId); if (!s) throw new U.HttpError(404, "Service introuvable.");
       const from = a.from || U.dateStr(U.localParts(Date.now(), settings.get("tz")));
-      return { tz: settings.get("tz"), slots: slots.getSlots(s, from, Math.min(+a.days || 7, 31)).map((x) => ({ start: x.start, end: x.end, iso: new Date(x.start).toISOString(), spots: x.spots })) };
+      return { tz: settings.get("tz"), slots: slots.getSlots(s, from, Math.min(+a.days || 7, 31), { seats: a.seats }).map((x) => ({ start: x.start, end: x.end, iso: new Date(x.start).toISOString(), spots: x.spots })) };
     },
     list_bookings: (a, c) => bookings.list({ ...a, limit: Math.min(+a.limit || 50, 200) }, c.token.serviceIds),
     get_booking: (a, c) => getBooking(c.token, a.id),
@@ -57,7 +57,7 @@ function make(app) {
       const rid = a.resourceId ? +a.resourceId : null;
       const r = db.prepare("INSERT INTO exceptions(resource_id,start_ts,end_ts,reason) VALUES(?,?,?,?)").run(rid, s, e, U.clean(a.reason || "", 200));
       audit.log(ctx, "exception.created", { type: "exception", id: num(r.lastInsertRowid) }, { start: s, end: e, via: "mcp" });
-      return { id: num(r.lastInsertRowid), conflicting_bookings: bookings.list({ from: s - 864e5, to: e, status: "confirmed" }).filter((b) => b.start < e && b.end > s && (!rid || b.resource_id === rid)).map((b) => ({ id: b.id, ref: b.ref, start: b.start, name: b.name })) };
+      return { id: num(r.lastInsertRowid), conflicting_bookings: bookings.list({ from: s - 864e5, to: e, status: "confirmed" }).filter((b) => b.start < e && b.end > s && (!rid || b.resource_id === rid || (b.resource_ids || []).includes(rid))).map((b) => ({ id: b.id, ref: b.ref, start: b.start, name: b.name })) };
     },
   };
 

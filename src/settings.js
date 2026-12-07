@@ -19,6 +19,8 @@ const DEFAULTS = {
   notify_email: "",           // adresse du professionnel (copie des réservations)
   ical_token: "",
   waitlist_enabled: true,
+  waitlist_mode: "all",       // « all » : tous les inscrits sont prévenus ; « first » : le premier inscrit reçoit la place, retenue pour lui
+  waitlist_hold_hours: 24,    // mode « first » : durée de maintien de la place offerte (heures)
   show_powered_by: true,
   rgpd_purge_days: 0,         // RGPD : purge des rendez-vous terminés/annulés après N jours (0 = jamais)
   rgpd_anonymize: false,      // anonymiser au lieu de supprimer
@@ -47,6 +49,8 @@ const VALIDATE = {
   jitsi_url: (v) => typeof v === "string" && /^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(v),
   notify_email: (v) => typeof v === "string" && (v === "" || require("./util").validEmail(v)),
   waitlist_enabled: (v) => typeof v === "boolean",
+  waitlist_mode: (v) => v === "all" || v === "first",
+  waitlist_hold_hours: (v) => Number.isInteger(v) && v >= 1 && v <= 720,
   show_powered_by: (v) => typeof v === "boolean",
   rgpd_purge_days: (v) => v === 0 || (Number.isInteger(v) && v >= 30 && v <= 3650),
   rgpd_anonymize: (v) => typeof v === "boolean",

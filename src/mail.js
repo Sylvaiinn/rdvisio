@@ -39,7 +39,7 @@ function make(app) {
     const loc = b.visio_url || b.service.location_detail || LOC[b.service.location] || "";
     const seq = Number.isInteger(b.sequence) && b.sequence > 0 ? b.sequence : 0;
     const l = ["BEGIN:VEVENT", `UID:${b.ref}@${new URL(cfg.publicUrl).hostname}`, `DTSTAMP:${z(b.updated_at || b.created_at || Date.now())}`, `SEQUENCE:${seq}`,
-      `DTSTART:${z(b.start)}`, `DTEND:${z(b.end)}`, `SUMMARY:${esc(b.service.name + " — " + brand())}`, `LOCATION:${esc(loc)}`, `DESCRIPTION:${esc("Référence " + b.ref)}`,
+      `DTSTART:${z(b.start)}`, `DTEND:${z(b.end)}`, `SUMMARY:${esc(b.service.name + " — " + brand())}`, `LOCATION:${esc(loc)}`, `DESCRIPTION:${esc("Référence " + b.ref + ((b.seats || 1) > 1 ? "\nPlaces : " + b.seats : ""))}`,
       `STATUS:${method === "CANCEL" || b.status === "cancelled" ? "CANCELLED" : "CONFIRMED"}`];
     if (method !== "PUBLISH") { l.push(`ORGANIZER;CN="${param(brand())}":mailto:${organizerAddr()}`); if (U.validEmail(b.email)) l.push(`ATTENDEE;CN="${param(b.name || b.email)}";ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION:mailto:${b.email}`); }
     l.push("END:VEVENT");
@@ -60,8 +60,10 @@ function make(app) {
     if (!U.validEmail(to)) return;
     enqueue.run(to, subject, body, opts.ics || null, opts.kind || "mail", opts.after || Date.now(), Date.now());
   }
+  const money = (cents, cur) => new Intl.NumberFormat(settings.get("locale") === "en" ? "en-GB" : "fr-FR", { style: "currency", currency: cur || "EUR" }).format(cents / 100);
   const detail = (b) => [
     `${U.clean(b.service.name)}`, `Date : ${when(b.start)}`, `Durée : ${b.service.duration_min} min`,
+    ...((b.seats || 1) > 1 ? [`Places : ${b.seats}` + (b.service.price_cents > 0 ? ` — Total : ${money(b.total_cents, b.service.currency)}` : "")] : []),
     b.visio_url ? `Visioconférence : ${b.visio_url}` : `Lieu : ${b.service.location_detail || LOC[b.service.location] || ""}`, `Référence : ${b.ref}`,
   ].join("\n");
 
@@ -87,16 +89,22 @@ function make(app) {
     const v = vocab();
     queue(b.email, `${v.appointment[0].toUpperCase() + v.appointment.slice(1)} déplacé — ${brand()}`, `Bonjour ${b.name},\n\nVotre ${v.appointment} a été déplacé :\n\n${detail(b)}\n${token ? "\nModifier ou annuler : " + manageUrl(token) + "\n" : ""}\n${brand()}\n`, { ics: ics(b), kind: "moved" });
   }
-  function notifyWaitlist(raw) {
-    if (!settings.get("waitlist_enabled")) return;
-    const tz = settings.get("tz");
-    const date = U.dateStr(U.localParts(raw.start_ts, tz));
-    const rows = db.prepare("SELECT w.*, s.slug, s.name sname FROM waitlist w JOIN services s ON s.id=w.service_id WHERE w.service_id=? AND w.date=? AND w.notified_at IS NULL").all(raw.service_id, date);
-    for (const w of rows) {
-      queue(w.email, `Un créneau s'est libéré — ${brand()}`, `Bonjour ${w.name},\n\nUn créneau s'est libéré le ${date} pour « ${w.sname} ». Il sera attribué au premier qui réserve :\n${cfg.publicUrl}/book/${w.slug}?date=${date}\n\n${brand()}\n`, { kind: "waitlist" });
-      db.prepare("UPDATE waitlist SET notified_at=? WHERE id=?").run(Date.now(), w.id);
+  /** Courriels de liste d'attente : chacun porte le lien de désinscription. kind = joined | offered | expired. */
+  function waitlistMail(w, service, kind, x = {}) {
+    const unsub = x.unsub || x.link && kind === "joined" && x.link;
+    const foot = `\nNe plus recevoir de messages pour cette attente (désinscription) : ${unsub}\n\n${brand()}\n`;
+    const seats = (w.seats || 1) > 1 ? ` (${w.seats} places)` : "";
+    if (kind === "joined") {
+      queue(w.email, `Liste d'attente — ${brand()}`, `Bonjour ${w.name},\n\nVous êtes inscrit(e) sur la liste d'attente de « ${service.name} » pour le ${w.date}${seats}. Nous vous écrirons si une place se libère.\n${foot}`, { kind: "waitlist" });
+    } else if (kind === "offered") {
+      const held = x.until ? `Une place vous est réservée jusqu'au ${when(x.until)}. Passé ce délai, elle sera proposée à la personne suivante. Réservez avec votre lien personnel :` : "Il sera attribué au premier qui réserve :";
+      queue(w.email, `Un créneau s'est libéré — ${brand()}`, `Bonjour ${w.name},\n\nUn créneau s'est libéré le ${w.date} pour « ${service.name} »${seats}. ${held}\n${x.link}\n${foot}`, { kind: "waitlist" });
+    } else if (kind === "expired") {
+      queue(w.email, `Votre place n'est plus retenue — ${brand()}`, `Bonjour ${w.name},\n\nLe délai de réservation de la place proposée le ${w.date} pour « ${service.name} » est dépassé ; elle a été proposée à la personne suivante. Vous pouvez vous réinscrire sur la liste d'attente depuis la page de réservation.\n${foot}`, { kind: "waitlist" });
     }
   }
+  /** Compatibilité : délègue à la liste d'attente v2. */
+  function notifyWaitlist(raw) { return app.waitlist.onFreed(raw); }
 
   function reminders() {
     const now = Date.now();
@@ -136,6 +144,6 @@ function make(app) {
   }
   function purge() { db.prepare("DELETE FROM outbox WHERE created_at < ?").run(Date.now() - 30 * 864e5); }
 
-  return { smtpConfig, requeueSkipped: () => db.prepare("UPDATE outbox SET status='pending', last_error=NULL WHERE status='skipped' AND created_at > ?").run(Date.now() - 3 * 864e5).changes, bookingConfirmation, bookingCancelled, bookingMoved, bookingClosureNotice, notifyWaitlist, reminders, flush, ics, icsFeed, queue, purge, pending: () => num(db.prepare("SELECT COUNT(*) c FROM outbox WHERE status='pending'").get().c) };
+  return { smtpConfig, requeueSkipped: () => db.prepare("UPDATE outbox SET status='pending', last_error=NULL WHERE status='skipped' AND created_at > ?").run(Date.now() - 3 * 864e5).changes, bookingConfirmation, bookingCancelled, bookingMoved, bookingClosureNotice, notifyWaitlist, waitlistMail, reminders, flush, ics, icsFeed, queue, purge, pending: () => num(db.prepare("SELECT COUNT(*) c FROM outbox WHERE status='pending'").get().c) };
 }
 module.exports = { make };
