@@ -1,0 +1,10 @@
+[Unit]
+Description=Recherche d'une demande de mise à jour de Rdvisio (toutes les 30 s)
+
+[Timer]
+OnBootSec=60
+OnUnitInactiveSec=30
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

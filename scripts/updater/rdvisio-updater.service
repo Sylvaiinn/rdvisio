@@ -1,0 +1,15 @@
+[Unit]
+Description=Service de mise à jour de Rdvisio (traite la demande déposée par l'interface)
+After=docker.service
+Requires=docker.service
+ConditionPathExists=/srv/rdvisio-updater
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/rdvisio-updater.sh
+TimeoutStartSec=900
+# Durcissement : le service ne touche qu'à Docker, au dossier du compose et au dossier d'échange.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full

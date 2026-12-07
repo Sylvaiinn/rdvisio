@@ -1,0 +1,9 @@
+# /etc/rdvisio-updater.conf — lu par rdvisio-updater.sh (syntaxe shell). Tout est facultatif.
+COMPOSE_DIR=/opt/rdvisio              # dossier contenant compose.yaml et .env
+EXCHANGE_DIR=/srv/rdvisio-updater     # monté en /updater dans le conteneur
+REPO=Sylvaiinn/rdvisio                # identique à UPDATE_REPO
+SERVICE=rdv
+CONTAINER=rdv-app
+REQUIRE_BACKUP=1                      # 1 = pas de sauvegarde, pas de mise à jour
+HEALTH_TIMEOUT=120                    # secondes d'attente de l'état « healthy »
+#HEALTH_URL=http://127.0.0.1:3000/healthz

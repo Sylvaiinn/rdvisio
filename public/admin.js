@@ -117,7 +117,7 @@ function loginScreen(cfg) {
 /* ---------- coque ---------- */
 const PAGES = [
   ["dashboard", "Tableau de bord", dashboard, false, "grid"], ["agenda", "Agenda", agendaPage, false, "calendar"], ["bookings", "Rendez-vous", bookingsPage, false, "list"], ["waitlist", "Liste d'attente", waitlistPage, false, "users"], ["services", "Services", servicesPage, true, "layers"], ["resources", "Agendas et horaires", resourcesPage, true, "clock"],
-  ["settings", "Personnalisation", settingsPage, true, "sparkles"], ["email", "Courriels", emailPage, true, "mail"], ["mailtpl", "Modèles de courriels", mailtplPage, true, "pencil"], ["access", "Accès", accessPage, true, "key"], ["team", "Équipe", teamPage, true, "users"], ["integrations", "Intégrations", integrationsPage, true, "plug"], ["audit", "Journal d'audit", auditPage, true, "shield"], ["privacy", "Données personnelles", privacyPage, true, "shield"], ["account", "Mon compte", accountPage, false, "user"],
+  ["settings", "Personnalisation", settingsPage, true, "sparkles"], ["email", "Courriels", emailPage, true, "mail"], ["mailtpl", "Modèles de courriels", mailtplPage, true, "pencil"], ["access", "Accès", accessPage, true, "key"], ["team", "Équipe", teamPage, true, "users"], ["integrations", "Intégrations", integrationsPage, true, "plug"], ["audit", "Journal d'audit", auditPage, true, "shield"], ["privacy", "Données personnelles", privacyPage, true, "shield"], ["account", "Mon compte", accountPage, false, "user"], ["about", "À propos", aboutPage, true, "info"],
 ];
 async function shell() {
   const page = (location.hash.slice(1) || "dashboard").split("?")[0];
@@ -132,6 +132,7 @@ async function shell() {
   [SERVICES, RESOURCES] = await Promise.all([api("GET", "/api/admin/services").then((r) => r.items), api("GET", "/api/admin/resources").then((r) => r.items)]);
   SETTINGS = (await api("GET", "/api/admin/settings")).settings;
   await run(() => cur[2](content, new URLSearchParams(location.hash.split("?")[1] || "")));
+  if (isAdmin() && SETTINGS.update_check && cur[0] !== "about") run(() => updateBanner(content));
 }
 async function logout() { await run(async () => { await api("POST", "/api/admin/logout", {}); ME = null; setCsrf(null); boot(); }); }
 window.addEventListener("hashchange", () => ME && shell());
@@ -670,5 +671,48 @@ async function auditPage(el) {
   mount(el, h("div", { class: "bar" }, h("h1", {}, "Journal d'audit"), h("div", { class: "row fit" }, h("a", { class: "btn", href: "/api/admin/audit/export?format=csv&" + q }, "CSV"), h("a", { class: "btn", href: "/api/admin/audit/export?format=json&" + q }, "JSON"))),
     h("p", { class: "muted small" }, "Chaque connexion, modification et appel d'API est tracé. Conservation : voir Personnalisation › État de l'instance. Les actions faites par jeton ou par assistant IA sont signalées."), h("div", { class: "card" }, f),
     h("div", { class: "card scroll" }, h("table", {}, h("thead", {}, h("tr", {}, ["Date", "Acteur", "Action", "Cible", "Détail"].map((x) => h("th", {}, x)))), h("tbody", {}, r.items.map((e) => h("tr", {}, h("td", { class: "small" }, fmtShortDay(e.ts) + " " + fmt(e.ts, { hour: "2-digit", minute: "2-digit", second: "2-digit" })), h("td", {}, e.actor_label || e.actor_type, e.via_token ? h("span", { class: "badge", title: "via jeton d'API" }, "jeton") : null, e.ip ? h("div", { class: "muted small" }, e.ip) : null), h("td", { class: "mono" }, e.action), h("td", { class: "small" }, e.target_type ? `${e.target_type} #${e.target_id}` : ""), h("td", { class: "small mono" }, Object.keys(e.detail).length ? JSON.stringify(e.detail) : "")))))));
+}
+/* ---------- À propos et mise à jour ---------- */
+const UPD_STATES = { requested: "Demande déposée", running: "Mise à jour en cours", done: "Mise à jour terminée", failed: "Échec : ancienne version rétablie", idle: "" };
+async function updateBanner(content) {
+  let u; try { u = await api("GET", "/api/admin/update"); } catch { return; }
+  if (!u.available || localStorage.getItem("rdv-upd-dismiss") === u.latest) return;
+  const b = h("div", { class: "notice ok", role: "status" }, icon("info"), h("span", {}, `La version ${u.latest} est disponible (vous utilisez la ${u.current}). `), h("a", { href: "#about" }, "Voir les détails"), " ",
+    h("button", { class: "link", on: { click: () => { localStorage.setItem("rdv-upd-dismiss", u.latest); b.remove(); } } }, "Masquer"));
+  content.prepend(b);
+}
+async function aboutPage(el) {
+  const u = await api("GET", "/api/admin/update");
+  const row = (k, v) => h("tr", {}, h("th", { style: "width:14em;text-align:left" }, k), h("td", {}, v));
+  const when = (ms) => ms ? fmtShortDay(ms) + " " + fmtTime(ms) : "—";
+  const reload = () => aboutPage(el);
+  const state = !u.enabled ? h("span", { class: "badge" }, "Vérification désactivée")
+    : u.error && !u.latest ? h("span", { class: "badge cancelled" }, "Vérification impossible")
+    : u.available ? h("span", { class: "badge pending" }, "Mise à jour disponible") : u.up_to_date ? h("span", { class: "badge done" }, "À jour") : h("span", { class: "badge" }, "Pas encore vérifié");
+  const st = u.updater;
+  const busy = st && ["requested", "running"].includes(st.state);
+  const confirmUpdate = () => modal("Mettre à jour vers la " + u.latest,
+    h("div", {}, h("p", {}, `Une sauvegarde de la base est effectuée, puis l'application passe de la ${u.current} à la ${u.latest}. Le service redémarre : il sera indisponible quelques instants et vous serez peut-être déconnecté.`),
+      h("p", { class: "muted small" }, "Si la nouvelle version ne démarre pas correctement, l'ancienne est rétablie automatiquement.")),
+    [{ label: "Sauvegarder et mettre à jour", class: "primary", run: async () => { try { await api("POST", "/api/admin/update/apply", {}); toast("Demande envoyée."); reload(); } catch (e) { toast(e.message, true); return false; } } }]);
+  mount(el, pageHead("À propos", "Version en marche et mises à jour."),
+    h("div", { class: "card" }, h("table", {}, h("tbody", {},
+      row("Version en marche", u.current), row("Schéma de base", `${u.schema} (attendu : ${u.schema_expected})`), row("Démarrage", when(u.started_at)),
+      row("Dernière version connue", u.latest || "—"), row("État", state), row("Dernière vérification", when(u.checked_at)), row("Dépôt", u.repo)))),
+    u.error ? notice("Dernière vérification : " + u.error, "warn") : null,
+    h("div", { class: "card" }, h("h2", {}, "Mises à jour"),
+      h("p", { class: "muted small" }, "Lorsque la vérification est activée, l'application interroge l'API publique de GitHub (releases/latest) au plus une fois toutes les 12 h. Rien sur votre instance n'est envoyé. Désactivée par défaut."),
+      h("div", { class: "row fit" }, chk("update_check", u.enabled, "Vérifier les nouvelles versions"),
+        h("button", { on: { click: () => run(async () => { await api("PUT", "/api/admin/settings", { update_check: !u.enabled }); SETTINGS.update_check = !u.enabled; reload(); }) } }, u.enabled ? "Désactiver" : "Activer"),
+        u.enabled ? h("button", { on: { click: () => run(async () => { await api("POST", "/api/admin/update/check", {}); toast("Vérification effectuée."); reload(); }) } }, "Vérifier maintenant") : null,
+        u.can_update && ME.role === "owner" ? h("button", { class: "primary", on: { click: confirmUpdate } }, "Mettre à jour vers la " + u.latest) : null),
+      u.available && u.updater_mounted && ME.role !== "owner" ? h("p", { class: "muted small" }, "Seul le propriétaire peut lancer la mise à jour.") : null,
+      u.available && !u.updater_mounted ? h("p", { class: "muted small" }, "Mise à jour par bouton non configurée sur cette installation : voir la procédure dans la documentation.") : null,
+      st && st.state && st.state !== "idle" ? notice([UPD_STATES[st.state] || st.state, st.version ? " (" + st.version + ")" : "", st.message ? " — " + st.message : ""].join(""), st.state === "failed" ? "err" : "ok") : null),
+    u.latest && u.notes ? h("div", { class: "card" }, h("h2", {}, "Notes de la version " + u.latest), h("pre", { style: "white-space:pre-wrap;word-break:break-word;font-family:inherit" }, u.notes), u.url ? h("p", { class: "small" }, h("a", { href: u.url, target: "_blank", rel: "noopener noreferrer" }, "Voir sur GitHub")) : null) : null);
+  if (busy) { // suivi de l'avancement ; le serveur redémarre en cours de route, on réessaie jusqu'au retour
+    const poll = () => setTimeout(() => { if (location.hash.slice(1).split("?")[0] !== "about") return; aboutPage(el).catch(poll); }, 3000);
+    poll();
+  }
 }
 I18N.init().then(boot);

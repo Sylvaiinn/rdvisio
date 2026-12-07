@@ -57,6 +57,8 @@ function load() {
     backupKeep: int(env.BACKUP_KEEP, 14),
     backupAuto: bool(env.BACKUP_AUTO, true),
     sessionHours: int(env.SESSION_HOURS, 12),
+    updateRepo: env.UPDATE_REPO || "Sylvaiinn/rdvisio",   // dépôt GitHub interrogé (si update_check est activé)
+    updaterDir: env.RDV_UPDATER_DIR ? path.resolve(env.RDV_UPDATER_DIR) : "", // dossier d'échange avec le service de l'hôte (absent = bouton masqué)
     logRequests: bool(env.LOG_REQUESTS, true),
   };
 }

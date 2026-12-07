@@ -3,13 +3,17 @@ services:
   rdv:
     container_name: rdv-app
     build: .
-    image: rdv:1.5.1
+    # RDV_IMAGE est réécrit dans .env par le service de mise à jour de l'hôte (scripts/updater) ; sans lui, l'image locale.
+    image: ${RDV_IMAGE:-rdv:1.5.1}
     restart: unless-stopped
     env_file: .env
     ports:
       - "${BIND:-127.0.0.1}:${PORT_HOST:-3000}:3000"
     volumes:
       - rdv-data:/data
+      # Mise à jour par bouton (optionnel, voir docs-notes/mise-a-jour.md) : dossier d'échange avec le service de l'hôte.
+      # Mettre aussi RDV_UPDATER_DIR=/updater dans .env. Jamais /var/run/docker.sock.
+      # - ${RDV_UPDATER_HOST_DIR:-/srv/rdvisio-updater}:/updater
     read_only: true
     tmpfs:
       - /tmp

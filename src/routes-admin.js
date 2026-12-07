@@ -410,6 +410,33 @@ function register(app, router) {
     c.json(200, { slots: list });
   });
 
+  /* ---------- À propos / mise à jour (session web, propriétaire ou administrateur ; jamais par jeton) ---------- */
+  const updAdmin = (c) => {
+    const ctx = A(c, "users:manage"); // "users:manage" est réservé à la session web : un jeton d'API reçoit 403
+    if (!c.user || !["owner", "admin"].includes(c.user.role)) throw new U.HttpError(403, "Permission insuffisante.");
+    return ctx;
+  };
+  router.get("/api/admin/update", (c) => {
+    updAdmin(c);
+    if (app.update.enabled()) app.update.check().catch(() => {}); // rafraîchit en arrière-plan si le cache a expiré
+    c.json(200, app.update.view(c.user));
+  });
+  router.post("/api/admin/update/check", async (c) => {
+    const ctx = updAdmin(c);
+    if (!app.update.enabled()) throw new U.HttpError(409, "La vérification de version est désactivée.");
+    if (!limiter.hit("updcheck:" + c.user.id, 6, 600000)) throw new U.HttpError(429, "Trop de vérifications, réessayez dans quelques minutes.");
+    await app.update.check({ force: true });
+    audit.log(ctx, "system.update_check", { type: "system" });
+    c.json(200, app.update.view(c.user));
+  });
+  router.post("/api/admin/update/apply", async (c) => {
+    const ctx = updAdmin(c);
+    if (c.user.role !== "owner") throw new U.HttpError(403, "Réservé au propriétaire.");
+    if (!limiter.hit("updapply:" + c.user.id, 5, 600000)) throw new U.HttpError(429, "Trop de tentatives.");
+    try { await app.update.request(ctx, c.user); } catch (e) { throw e.status ? new U.HttpError(e.status, e.message) : e; }
+    c.json(202, app.update.view(c.user));
+  });
+
   /* ---------- réglages et modèles ---------- */
   const envInfo = () => ({ public_url: cfg.publicUrl, smtp: (app.mail.smtpConfig() || {}).source || null, sso: app.sso.publicProviders().map((p) => p.id), mcp: cfg.mcp, webhooks: cfg.webhooks, siem: !!cfg.siem, audit_stdout: cfg.auditStdout, backup_auto: cfg.backupAuto, backup_encrypted: !!cfg.backupKey, retention: { audit_days: cfg.auditRetentionDays, ip_days: cfg.ipRetentionDays } });
   router.get("/api/admin/settings", (c) => {

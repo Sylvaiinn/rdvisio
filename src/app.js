@@ -20,6 +20,7 @@ function build(overrides = {}) {
   app.waitlist = require("./waitlist").make(app);
   app.rgpd = require("./rgpd").make(app);
   app.auth = require("./auth").make(app);
+  app.update = require("./update").make(app);
   app.sso = require("./sso").make(app);
   const router = createRouter();
   require("./routes-public").register(app, router);
