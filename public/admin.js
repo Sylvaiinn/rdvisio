@@ -117,7 +117,7 @@ function loginScreen(cfg) {
 /* ---------- coque ---------- */
 const PAGES = [
   ["dashboard", "Tableau de bord", dashboard, false, "grid"], ["agenda", "Agenda", agendaPage, false, "calendar"], ["bookings", "Rendez-vous", bookingsPage, false, "list"], ["services", "Services", servicesPage, true, "layers"], ["resources", "Agendas et horaires", resourcesPage, true, "clock"],
-  ["settings", "Personnalisation", settingsPage, true, "sparkles"], ["email", "Courriels", emailPage, true, "mail"], ["access", "Accès", accessPage, true, "key"], ["team", "Équipe", teamPage, true, "users"], ["integrations", "Intégrations", integrationsPage, true, "plug"], ["audit", "Journal d'audit", auditPage, true, "shield"], ["privacy", "Données personnelles", privacyPage, true, "shield"], ["account", "Mon compte", accountPage, false, "user"],
+  ["settings", "Personnalisation", settingsPage, true, "sparkles"], ["email", "Courriels", emailPage, true, "mail"], ["mailtpl", "Modèles de courriels", mailtplPage, true, "pencil"], ["access", "Accès", accessPage, true, "key"], ["team", "Équipe", teamPage, true, "users"], ["integrations", "Intégrations", integrationsPage, true, "plug"], ["audit", "Journal d'audit", auditPage, true, "shield"], ["privacy", "Données personnelles", privacyPage, true, "shield"], ["account", "Mon compte", accountPage, false, "user"],
 ];
 async function shell() {
   const page = (location.hash.slice(1) || "dashboard").split("?")[0];
@@ -280,13 +280,15 @@ async function serviceEditor(s = null) {
     h("div", { class: "row" }, field("Délai minimal (min)", inp("min_notice_min", s.min_notice_min, { type: "number", min: 0 }), "Utilisé si le champ « Prévenance » ci-dessous est vide."), field("Réservable jusqu'à (jours)", inp("max_days_ahead", s.max_days_ahead, { type: "number", min: 1 })), field("Pas des créneaux (min)", inp("step_min", s.step_min, { type: "number", min: 0 }), "0 = durée du service")),
     h("h3", {}, "Politiques propres à ce service"), h("p", { class: "muted small" }, "Laissez vide pour appliquer le réglage global" + (G ? ` (annulation : ${G.cancel_limit_hours ? G.cancel_limit_hours + " h" : "aucune limite"} ; rappels : ${G.reminders.join(", ") || "aucun"} h)` : "") + "."),
     h("div", { class: "row" }, field("Annulation / report possibles jusqu'à (h avant)", inp("cancel_limit_hours", s.cancel_limit_hours ?? "", { type: "number", min: 0, max: 720, placeholder: "global" }), "0 = toujours possible."), field("Rappels (h avant, séparés par des virgules)", inp("reminder_hours", (s.reminder_hours || []).join(", "), { placeholder: "global" })), field("Prévenance minimale (h)", inp("min_notice_hours", s.min_notice_hours ?? "", { type: "number", min: 0, max: 720, placeholder: "délai minimal ci-dessus" }), "Refuse toute réservation à moins de N heures.")),
+    h("details", {}, h("summary", {}, t("am.svc_reminder")), h("p", { class: "muted small" }, t("am.svc_reminder_hint")), I18N.langs.map((l) => h("div", {}, h("h4", {}, l.name),
+      field(t("am.subject"), inp("rt_subject_" + l.code, ((s.reminder_tpl || {})[l.code] || {}).subject || "", { maxLength: 200 })), field(t("am.body"), h("textarea", { name: "rt_body_" + l.code, rows: 5, maxLength: 5000 }, ((s.reminder_tpl || {})[l.code] || {}).body || ""))))),
     field("Couleur", inp("color", s.color, { type: "color" })), chk("require_phone", s.require_phone, "Téléphone obligatoire"), chk("active", s.active, "Visible et réservable"),
     h("h3", {}, "Agendas concernés"), h("div", {}, RESOURCES.map((r) => h("label", { style: "font-weight:400" }, h("input", { type: "checkbox", name: "res", value: r.id, checked: s.resource_ids.includes(r.id) }), r.name))), h("p", { class: "muted small" }, "Aucun coché = tous les agendas actifs."),
     h("h3", {}, "Questions avant le rendez-vous"), qBox);
   const save = async () => {
     const d = fd(f); const body = { name: d.name, description: d.description, duration_min: +d.duration_min, buffer_before: +d.buffer_before, buffer_after: +d.buffer_after, price_cents: +d.price_cents, currency: d.currency.toUpperCase(), capacity: +d.capacity,
       location: d.location, location_detail: d.location_detail, visio_mode: d.visio_mode, visio_url: d.visio_url, min_notice_min: +d.min_notice_min, cancel_limit_hours: d.cancel_limit_hours === "" ? null : +d.cancel_limit_hours, min_notice_hours: d.min_notice_hours === "" ? null : +d.min_notice_hours, reminder_hours: d.reminder_hours, max_days_ahead: +d.max_days_ahead, step_min: +d.step_min, color: d.color, require_phone: !!d.require_phone, active: !!d.active,
-      resource_ids: [...f.querySelectorAll("[name=res]:checked")].map((x) => +x.value), questions: qs.filter((q) => q.label.trim()) };
+      reminder_tpl: Object.fromEntries(I18N.langs.map((l) => [l.code, { subject: d["rt_subject_" + l.code] || "", body: d["rt_body_" + l.code] || "" }])), resource_ids: [...f.querySelectorAll("[name=res]:checked")].map((x) => +x.value), questions: qs.filter((q) => q.label.trim()) };
     try { await api(n ? "POST" : "PATCH", n ? "/api/admin/services" : "/api/admin/services/" + s.id, body); toast("Enregistré."); shell(); } catch (e) { toast(e.message, true); return false; }
   };
   const acts = [{ label: "Enregistrer", class: "primary", run: save }];
@@ -371,10 +373,10 @@ function excEditor() {
 
 /* ---------- personnalisation ---------- */
 async function settingsPage(el) {
-  const [{ settings: s, env, ical_url }, tpl] = await Promise.all([api("GET", "/api/admin/settings"), api("GET", "/api/admin/templates")]);
+  const [{ settings: s, env, ical_url }, tpl, loc] = await Promise.all([api("GET", "/api/admin/settings"), api("GET", "/api/admin/templates"), api("GET", "/api/admin/locales")]);
   const f = h("form", { on: { submit: (e) => { e.preventDefault(); run(async () => {
     const d = fd(f);
-    await api("PUT", "/api/admin/settings", { brand_name: d.brand_name, brand_color: d.brand_color, logo_url: d.logo_url, tagline: d.tagline, tz: d.tz, confirm_text: d.confirm_text, footer: d.footer, legal_url: d.legal_url, notify_email: d.notify_email,
+    await api("PUT", "/api/admin/settings", { brand_name: d.brand_name, brand_color: d.brand_color, logo_url: d.logo_url, tagline: d.tagline, tz: d.tz, locale: d.locale, confirm_text: d.confirm_text, footer: d.footer, legal_url: d.legal_url, notify_email: d.notify_email,
       vocab: { client: d.v_client, appointment: d.v_appointment, provider: d.v_provider }, reminders: d.reminders.split(",").map((x) => parseInt(x)).filter((x) => x > 0), cancel_limit_hours: +d.cancel_limit_hours, booking_rate_per_hour: +d.rate, max_open_per_email: +d.max_open,
       jitsi_url: d.jitsi_url, public_enabled: !!d.public_enabled, waitlist_enabled: !!d.waitlist_enabled, show_powered_by: !!d.show_powered_by });
     toast("Réglages enregistrés."); document.querySelector("link[href='/theme.css']").href = "/theme.css?" + Date.now(); shell();
@@ -384,7 +386,7 @@ async function settingsPage(el) {
       h("div", { class: "row" }, field("Pied de page", inp("footer", s.footer)), field("Lien des mentions légales", inp("legal_url", s.legal_url, { type: "url" })))),
     h("div", { class: "card" }, h("h2", {}, "Vocabulaire de votre métier"), h("p", { class: "muted small" }, "Remplace les mots employés dans les pages et les e-mails (client → patient, rendez-vous → consultation…)."),
       h("div", { class: "row" }, field("Votre client", inp("v_client", s.vocab.client)), field("Un rendez-vous", inp("v_appointment", s.vocab.appointment)), field("Vous", inp("v_provider", s.vocab.provider)))),
-    h("div", { class: "card" }, h("h2", {}, "Fonctionnement"), h("div", { class: "row" }, field("Fuseau horaire", inp("tz", s.tz, { list: "tzs" })), field("Rappels (heures avant, séparées par des virgules)", inp("reminders", s.reminders.join(", "))), field("Annulation libre jusqu'à (h avant, 0 = toujours)", inp("cancel_limit_hours", s.cancel_limit_hours, { type: "number", min: 0 }))),
+    h("div", { class: "card" }, h("h2", {}, "Fonctionnement"), h("div", { class: "row" }, field(t("am.language_setting"), sel("locale", loc.langs.map((l) => [l.code, l.name]), s.locale)), field("Fuseau horaire", inp("tz", s.tz, { list: "tzs" })), field("Rappels (heures avant, séparées par des virgules)", inp("reminders", s.reminders.join(", "))), field("Annulation libre jusqu'à (h avant, 0 = toujours)", inp("cancel_limit_hours", s.cancel_limit_hours, { type: "number", min: 0 }))),
       h("datalist", { id: "tzs" }, (Intl.supportedValuesOf ? Intl.supportedValuesOf("timeZone") : []).map((z) => h("option", { value: z }))),
       h("div", { class: "row" }, field("Réservations max / heure / adresse IP", inp("rate", s.booking_rate_per_hour, { type: "number", min: 1 })), field("Rendez-vous à venir max / e-mail", inp("max_open", s.max_open_per_email, { type: "number", min: 1 })), field("Serveur Jitsi", inp("jitsi_url", s.jitsi_url, { type: "url" }), "meet.jit.si par défaut ; mettez votre instance pour garder les échanges chez vous.")),
       field("Recevoir une copie de chaque réservation à", inp("notify_email", s.notify_email, { type: "email" })), chk("public_enabled", s.public_enabled, "Réservations en ligne ouvertes"), chk("waitlist_enabled", s.waitlist_enabled, "Liste d'attente proposée aux clients"), chk("show_powered_by", s.show_powered_by, "Afficher « Propulsé par Rdvisio » en bas de la page de réservation")),
@@ -610,4 +612,4 @@ async function auditPage(el) {
     h("p", { class: "muted small" }, "Chaque connexion, modification et appel d'API est tracé. Conservation : voir Personnalisation › État de l'instance. Les actions faites par jeton ou par assistant IA sont signalées."), h("div", { class: "card" }, f),
     h("div", { class: "card scroll" }, h("table", {}, h("thead", {}, h("tr", {}, ["Date", "Acteur", "Action", "Cible", "Détail"].map((x) => h("th", {}, x)))), h("tbody", {}, r.items.map((e) => h("tr", {}, h("td", { class: "small" }, fmtShortDay(e.ts) + " " + fmt(e.ts, { hour: "2-digit", minute: "2-digit", second: "2-digit" })), h("td", {}, e.actor_label || e.actor_type, e.via_token ? h("span", { class: "badge", title: "via jeton d'API" }, "jeton") : null, e.ip ? h("div", { class: "muted small" }, e.ip) : null), h("td", { class: "mono" }, e.action), h("td", { class: "small" }, e.target_type ? `${e.target_type} #${e.target_id}` : ""), h("td", { class: "small mono" }, Object.keys(e.detail).length ? JSON.stringify(e.detail) : "")))))));
 }
-boot();
+I18N.init().then(boot);

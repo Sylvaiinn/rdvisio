@@ -17,7 +17,7 @@ function make(db, settings) {
     const tz = settings.get("tz");
     const now = opts.now ?? Date.now();
     const f = U.parseDate(from);
-    if (!f) throw new U.HttpError(400, "Date invalide (AAAA-MM-JJ).");
+    if (!f) throw new U.HttpError(400, "err.date_invalid");
     days = Math.min(Math.max(parseInt(days) || 14, 1), 62);
     const resources = resourcesFor(service);
     if (!resources.length) return [];

@@ -13,12 +13,17 @@ function make(app) {
   }
   const enqueue = db.prepare("INSERT INTO outbox(to_addr,subject,body,ics,kind,send_after,created_at) VALUES(?,?,?,?,?,?,?)");
 
-  const fmt = (ms, opts) => new Intl.DateTimeFormat(settings.get("locale") === "en" ? "en-GB" : "fr-FR", { timeZone: settings.get("tz"), ...opts }).format(new Date(ms));
-  const when = (ms) => fmt(ms, { weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short" });
+  const I = require("./i18n");
+  const E = require("./emailtpl");
+  const L = app.L;
   const brand = () => settings.get("brand_name") || cfg.appName;
-  const vocab = () => settings.get("vocab");
   const manageUrl = (token) => `${cfg.publicUrl}/booking/${token}`;
-  const LOC = { onsite: "Sur place", phone: "Par téléphone", visio: "En visioconférence", customer: "À votre adresse" };
+  const langOf = (b) => L.pick(b && b.lang);
+  const kv = (lang) => (k, v) => I.t(lang, "mail.kv", { k, v });
+  const locLabel = (lang, loc) => (loc ? I.t(lang, "mail.loc." + loc) : "");
+  const LOC = new Proxy({}, { get: (_, loc) => (typeof loc === "string" ? locLabel(L.defLang(), loc) : undefined) });
+  const when = (lang, ms, tz = settings.get("tz")) => I.fmt(lang, ms, tz, { weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short" });
+  const validTz = (z) => typeof z === "string" && z.length <= 64 && U.validTz(z);
 
   const z = (ms) => new Date(ms).toISOString().replace(/[-:]/g, "").replace(/\.\d+Z/, "Z");
   const esc = (s) => String(s).replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r\n|\r|\n/g, "\\n");
@@ -36,10 +41,10 @@ function make(app) {
   const organizerAddr = () => { const f = (smtpConfig() || {}).from || ""; const m = /<([^>]+)>/.exec(f) || [null, f]; return U.validEmail(m[1]) ? m[1] : "noreply@" + new URL(cfg.publicUrl).hostname; };
   /** Lignes VEVENT. METHOD:PUBLISH (flux) n'a ni ORGANIZER ni ATTENDEE ; REQUEST/CANCEL (courriel, téléchargement) les portent. */
   function vevent(b, method) {
-    const loc = b.visio_url || b.service.location_detail || LOC[b.service.location] || "";
+    const lang = langOf(b), loc = b.visio_url || b.service.location_detail || locLabel(lang, b.service.location) || "";
     const seq = Number.isInteger(b.sequence) && b.sequence > 0 ? b.sequence : 0;
     const l = ["BEGIN:VEVENT", `UID:${b.ref}@${new URL(cfg.publicUrl).hostname}`, `DTSTAMP:${z(b.updated_at || b.created_at || Date.now())}`, `SEQUENCE:${seq}`,
-      `DTSTART:${z(b.start)}`, `DTEND:${z(b.end)}`, `SUMMARY:${esc(b.service.name + " — " + brand())}`, `LOCATION:${esc(loc)}`, `DESCRIPTION:${esc("Référence " + b.ref)}`,
+      `DTSTART:${z(b.start)}`, `DTEND:${z(b.end)}`, `SUMMARY:${esc(b.service.name + " — " + brand())}`, `LOCATION:${esc(loc)}`, `DESCRIPTION:${esc(I.t(lang, "mail.ics.description", { ref: b.ref }))}`,
       `STATUS:${method === "CANCEL" || b.status === "cancelled" ? "CANCELLED" : "CONFIRMED"}`];
     if (method !== "PUBLISH") { l.push(`ORGANIZER;CN="${param(brand())}":mailto:${organizerAddr()}`); if (U.validEmail(b.email)) l.push(`ATTENDEE;CN="${param(b.name || b.email)}";ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION:mailto:${b.email}`); }
     l.push("END:VEVENT");
@@ -56,44 +61,93 @@ function make(app) {
     return crlf(["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//rdv//FR", "CALSCALE:GREGORIAN", "METHOD:PUBLISH", `X-WR-CALNAME:${esc(brand())}`, ...rows.flatMap((b) => vevent(b, "PUBLISH")), "END:VCALENDAR"]);
   }
 
+  const enqueueHtml = db.prepare("INSERT INTO outbox(to_addr,subject,body,html,ics,kind,send_after,created_at) VALUES(?,?,?,?,?,?,?,?)");
   function queue(to, subject, body, opts = {}) {
     if (!U.validEmail(to)) return;
-    enqueue.run(to, subject, body, opts.ics || null, opts.kind || "mail", opts.after || Date.now(), Date.now());
+    enqueueHtml.run(to, String(subject).replace(/[\r\n]+/g, " "), body, opts.html || null, opts.ics || null, opts.kind || "mail", opts.after || Date.now(), Date.now());
   }
-  const detail = (b) => [
-    `${U.clean(b.service.name)}`, `Date : ${when(b.start)}`, `Durée : ${b.service.duration_min} min`,
-    b.visio_url ? `Visioconférence : ${b.visio_url}` : `Lieu : ${b.service.location_detail || LOC[b.service.location] || ""}`, `Référence : ${b.ref}`,
-  ].join("\n");
+
+  /* ---------- valeurs, modèles et rendu ---------- */
+  function detailRows(b, lang) {
+    const T = (k) => I.t(lang, k), tz = settings.get("tz");
+    const rows = [[T("mail.detail.service"), U.clean(b.service.name)],
+      [T("mail.detail.date"), when(lang, b.start)], [T("mail.detail.duration"), I.t(lang, "book.min", { n: b.service.duration_min })],
+      b.visio_url ? [T("mail.detail.visio"), b.visio_url] : [T("mail.detail.place"), b.service.location_detail || locLabel(lang, b.service.location)], [T("mail.detail.ref"), b.ref]];
+    if (validTz(b.client_tz) && b.client_tz !== tz) rows.splice(2, 0, [T("mail.detail.your_time") + " (" + b.client_tz.replace(/_/g, " ") + ")", when(lang, b.start, b.client_tz)]);
+    return rows;
+  }
+  function values(b, lang, extra = {}) {
+    const v = L.vocab(lang), tz = settings.get("tz"), d = (o) => I.fmt(lang, b.start, tz, o), ct = validTz(b.client_tz) && b.client_tz !== tz ? b.client_tz : "";
+    return {
+      client_name: U.clean(b.name, 120), service: U.clean(b.service.name), date: d({ weekday: "long", day: "numeric", month: "long", year: "numeric" }), time: d({ hour: "2-digit", minute: "2-digit" }),
+      date_time: when(lang, b.start), duration: I.t(lang, "book.min", { n: b.service.duration_min }), location: b.visio_url || b.service.location_detail || locLabel(lang, b.service.location),
+      ref: b.ref, brand: brand(), appointment: v.appointment, appointment_cap: v.appointment_cap, manage_url: "", cancel_url: "", move_url: "", calendar_url: "", visio_url: b.visio_url || "",
+      reason: "", reason_line: "", closure_info: "", confirm_text: L.text("confirm_text", lang), footer: settings.get("footer") || "",
+      client_time: ct ? I.fmt(lang, b.start, ct, { hour: "2-digit", minute: "2-digit" }) : "", client_tz: ct, timezone: tz, ...extra,
+    };
+  }
+  /** Modèle effectif : texte d'usine de la langue < modèle global (réglage) < modèle propre au service (rappels). */
+  function template(type, lang, serviceId) {
+    let tpl = { subject: I.t(lang, `mail.${type}.subject`), body: I.t(lang, `mail.${type}.body`) };
+    const apply = (ov) => { if (ov && typeof ov.subject === "string" && ov.subject.trim()) tpl.subject = ov.subject; if (ov && typeof ov.body === "string" && ov.body.trim()) tpl.body = ov.body; };
+    apply(((settings.raw("email_templates") || {})[type] || {})[lang]);
+    if (type === "reminder" && serviceId) {
+      const r = db.prepare("SELECT reminder_tpl FROM services WHERE id=?").get(serviceId);
+      try { if (r && r.reminder_tpl) apply(JSON.parse(r.reminder_tpl)[lang]); } catch { /* modèle de service illisible : on garde le global */ }
+    }
+    return tpl;
+  }
+  const layoutOpts = (lang) => ({ layout: settings.get("email_layout"), lang, brand: brand(), color: settings.get("brand_color"), logoUrl: settings.get("logo_url"), footer: settings.get("footer") || "", kv: kv(lang) });
+  /** Compose un message client { subject, text, html } dans la langue de la réservation. */
+  function compose(type, b, o = {}) {
+    const lang = o.lang || langOf(b), vals = values(b, lang, o.extra);
+    const actions = [];
+    if (o.token) {
+      const m = manageUrl(o.token);
+      Object.assign(vals, { manage_url: m, cancel_url: m + "?do=cancel", move_url: m + "?do=move", calendar_url: m + "/ics" });
+      if (type === "confirmation" || type === "moved") actions.push({ label: I.t(lang, "mail.action.cancel"), url: vals.cancel_url }, { label: I.t(lang, "mail.action.move"), url: vals.move_url }, { label: I.t(lang, "mail.action.calendar"), url: vals.calendar_url });
+    }
+    const tpl = o.template || template(type, lang, b.service && b.service.id);
+    return { lang, ...E.render(tpl, vals, { ...layoutOpts(lang), ...(o.layout ? { layout: o.layout } : {}), detailRows: detailRows(b, lang), actions }) };
+  }
+  /** Message interne ou fixe : les données variables passent par des valeurs, jamais concaténées dans le modèle. */
+  function plain(lang, subject, paras, { rows, actions, after = [] } = {}) {
+    const vals = { s_subject: subject }; const tok = (p, i) => { vals["p" + i] = p; return "{{p" + i + "}}"; };
+    const body = paras.map(tok);
+    if (rows) body.push("{{details}}");
+    body.push(...after.map((p, i) => tok(p, 50 + i)));
+    return E.render({ subject: "{{s_subject}}", body: body.join("\n\n") }, vals, { ...layoutOpts(lang), detailRows: rows || [], actions: actions || [] });
+  }
+  const send = (to, m, kind, extra = {}) => queue(to, m.subject, m.text, { html: m.html, kind, ...extra });
 
   function bookingConfirmation(b, token) {
-    const v = vocab(), foot = settings.get("footer");
-    queue(b.email, `Confirmation de votre ${v.appointment} — ${brand()}`,
-      `Bonjour ${b.name},\n\n${settings.get("confirm_text")}\n\n${detail(b)}\n\nModifier ou annuler : ${manageUrl(token)}\n\n${brand()}${foot ? "\n" + foot : ""}\n`, { ics: ics(b), kind: "confirmation" });
+    send(b.email, compose("confirmation", b, { token }), "confirmation", { ics: ics(b) });
     const n = settings.get("notify_email");
-    if (n) queue(n, `Nouveau ${v.appointment} : ${b.name}`, `${b.name} <${b.email}> ${b.phone || ""}\n\n${detail(b)}\n\nNotes : ${b.notes || "—"}\n`, { kind: "notification" });
+    if (n) {
+      const lang = L.defLang(), v = L.vocab(lang);
+      send(n, plain(lang, I.t(lang, "mail.staff_new.subject", { appointment: v.appointment, name: b.name }), [`${b.name} <${b.email}> ${b.phone || ""}`.trim()], { rows: detailRows(b, lang), after: [I.t(lang, "mail.staff_notes", { notes: b.notes || "—" })] }), "notification");
+    }
   }
   function bookingCancelled(b, byClient) {
-    const v = vocab();
-    queue(b.email, `${v.appointment[0].toUpperCase() + v.appointment.slice(1)} annulé — ${brand()}`, `Bonjour ${b.name},\n\nVotre ${v.appointment} du ${when(b.start)} (${b.service.name}) est annulé.${b.cancel_reason ? "\nMotif : " + b.cancel_reason : ""}\n\nRéférence : ${b.ref}\n\n${brand()}\n`, { ics: ics(b, "CANCEL"), kind: "cancellation" });
+    const lang = langOf(b), reason = b.cancel_reason || "";
+    send(b.email, compose("cancellation", b, { extra: reason ? { reason, reason_line: I.t(lang, "mail.reason_line", { reason }) } : {} }), "cancellation", { ics: ics(b, "CANCEL") });
     const n = settings.get("notify_email");
-    if (n && byClient) queue(n, `Annulation : ${b.name}`, `${b.name} a annulé son ${v.appointment} du ${when(b.start)}.\n`, { kind: "notification" });
+    if (n && byClient) { const dl = L.defLang(), v = L.vocab(dl); send(n, plain(dl, I.t(dl, "mail.staff_cancel.subject", { name: b.name }), [I.t(dl, "mail.staff_cancel.body", { name: b.name, appointment: v.appointment, date_time: when(dl, b.start) })]), "notification"); }
   }
-  /** Prévient un client qu'une fermeture touche son rendez-vous (il n'est PAS annulé). Même style que l'annulation. */
+  /** Prévient un client qu'une fermeture touche son rendez-vous (il n'est PAS annulé). */
   function bookingClosureNotice(b, label) {
-    const v = vocab();
-    queue(b.email, `${v.appointment[0].toUpperCase() + v.appointment.slice(1)} concerné par une fermeture — ${brand()}`, `Bonjour ${b.name},\n\nNous serons fermés${label ? " (" + label + ")" : ""} à la date de votre ${v.appointment} du ${when(b.start)} (${b.service.name}). Merci de nous contacter pour le déplacer ou l'annuler.\n\nRéférence : ${b.ref}\n\n${brand()}\n`, { kind: "closure" });
+    const lang = langOf(b);
+    send(b.email, compose("closure", b, { extra: label ? { closure_info: I.t(lang, "mail.closure_info", { label }) } : {} }), "closure");
   }
-  function bookingMoved(b, token) {
-    const v = vocab();
-    queue(b.email, `${v.appointment[0].toUpperCase() + v.appointment.slice(1)} déplacé — ${brand()}`, `Bonjour ${b.name},\n\nVotre ${v.appointment} a été déplacé :\n\n${detail(b)}\n${token ? "\nModifier ou annuler : " + manageUrl(token) + "\n" : ""}\n${brand()}\n`, { ics: ics(b), kind: "moved" });
-  }
+  function bookingMoved(b, token) { send(b.email, compose("moved", b, { token }), "moved", { ics: ics(b) }); }
   function notifyWaitlist(raw) {
     if (!settings.get("waitlist_enabled")) return;
     const tz = settings.get("tz");
     const date = U.dateStr(U.localParts(raw.start_ts, tz));
     const rows = db.prepare("SELECT w.*, s.slug, s.name sname FROM waitlist w JOIN services s ON s.id=w.service_id WHERE w.service_id=? AND w.date=? AND w.notified_at IS NULL").all(raw.service_id, date);
     for (const w of rows) {
-      queue(w.email, `Un créneau s'est libéré — ${brand()}`, `Bonjour ${w.name},\n\nUn créneau s'est libéré le ${date} pour « ${w.sname} ». Il sera attribué au premier qui réserve :\n${cfg.publicUrl}/book/${w.slug}?date=${date}\n\n${brand()}\n`, { kind: "waitlist" });
+      const lang = L.pick(w.lang), shown = I.fmt(lang, U.zonedToUtc(+date.slice(0, 4), +date.slice(5, 7), +date.slice(8), 12, 0, tz), tz, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+      send(w.email, plain(lang, I.t(lang, "mail.waitlist.subject", { brand: brand() }), [I.t(lang, "mail.waitlist.body", { name: w.name, date: shown, service: w.sname })], { actions: [{ label: I.t(lang, "mail.waitlist.button"), url: `${cfg.publicUrl}/book/${w.slug}?date=${date}`, primary: true }] }), "waitlist");
       db.prepare("UPDATE waitlist SET notified_at=? WHERE id=?").run(Date.now(), w.id);
     }
   }
@@ -114,7 +168,7 @@ function make(app) {
         // réservation tardive : si un rappel plus proche est déjà dans sa fenêtre, on n'envoie que celui-là
         if (hours.some((x) => x < h && raw.start_ts <= now + x * 3600000)) continue;
         const b = app.bookings.view(raw);
-        queue(b.email, `Rappel : votre ${vocab().appointment} — ${brand()}`, `Bonjour ${b.name},\n\nPetit rappel de votre ${vocab().appointment} :\n\n${detail(b)}\n\nBesoin de modifier ? Utilisez le lien reçu dans votre e-mail de confirmation.\n\n${brand()}\n`, { kind: "reminder" });
+        send(b.email, compose("reminder", b), "reminder");
       }
     }
   }
@@ -125,7 +179,7 @@ function make(app) {
       const sc = smtpConfig();
       if (!sc) { db.prepare("UPDATE outbox SET status='skipped', last_error='SMTP non configuré' WHERE id=?").run(m.id); continue; }
       try {
-        await smtp.send(sc, { to: m.to_addr, subject: m.subject, body: m.body, ics: m.ics });
+        await smtp.send(sc, { to: m.to_addr, subject: m.subject, body: m.body, html: m.html, ics: m.ics, icsName: "invitation.ics" });
         db.prepare("UPDATE outbox SET status='sent', sent_at=?, attempts=attempts+1, last_error=NULL WHERE id=?").run(Date.now(), m.id);
       } catch (e) {
         const attempts = m.attempts + 1;
@@ -136,6 +190,6 @@ function make(app) {
   }
   function purge() { db.prepare("DELETE FROM outbox WHERE created_at < ?").run(Date.now() - 30 * 864e5); }
 
-  return { smtpConfig, requeueSkipped: () => db.prepare("UPDATE outbox SET status='pending', last_error=NULL WHERE status='skipped' AND created_at > ?").run(Date.now() - 3 * 864e5).changes, bookingConfirmation, bookingCancelled, bookingMoved, bookingClosureNotice, notifyWaitlist, reminders, flush, ics, icsFeed, queue, purge, pending: () => num(db.prepare("SELECT COUNT(*) c FROM outbox WHERE status='pending'").get().c) };
+  return { smtpConfig, requeueSkipped: () => db.prepare("UPDATE outbox SET status='pending', last_error=NULL WHERE status='skipped' AND created_at > ?").run(Date.now() - 3 * 864e5).changes, compose, plain, template, values, detailRows, layoutOpts, bookingConfirmation, bookingCancelled, bookingMoved, bookingClosureNotice, notifyWaitlist, reminders, flush, ics, icsFeed, queue, purge, pending: () => num(db.prepare("SELECT COUNT(*) c FROM outbox WHERE status='pending'").get().c) };
 }
 module.exports = { make };

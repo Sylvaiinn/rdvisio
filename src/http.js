@@ -3,6 +3,7 @@ const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
 const U = require("./util");
+const I = require("./i18n");
 
 const MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8", ".png": "image/png", ".ico": "image/x-icon", ".json": "application/json", ".webmanifest": "application/manifest+json" };
 
@@ -42,7 +43,7 @@ function clientIp(req, trust) {
 function readBody(req, limit = 262144) {
   return new Promise((res, rej) => {
     let n = 0; const chunks = [];
-    req.on("data", (c) => { n += c.length; if (n > limit) { rej(new U.HttpError(413, "Corps trop volumineux.")); req.destroy(); } else chunks.push(c); });
+    req.on("data", (c) => { n += c.length; if (n > limit) { rej(new U.HttpError(413, "err.body_too_large")); req.destroy(); } else chunks.push(c); });
     req.on("end", () => res(Buffer.concat(chunks)));
     req.on("error", rej);
   });
@@ -61,7 +62,7 @@ function securityHeaders(cfg, pathname) {
   const embeddable = pathname.startsWith("/book") || pathname.startsWith("/static/");
   const fa = embeddable && cfg.embedOrigins.length ? cfg.embedOrigins.join(" ") : "'none'";
   const h = {
-    "content-security-policy": `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https: data:; connect-src 'self'; font-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors ${fa}`,
+    "content-security-policy": `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https: data:; connect-src 'self'; font-src 'self'; frame-src ${pathname.startsWith("/admin") ? "'self'" : "'none'"}; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors ${fa}`,
     "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "cross-origin-opener-policy": "same-origin",
     "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=()",
   };
@@ -99,7 +100,7 @@ function createApp(app, router) {
     const url = new URL(req.url, "http://x");
     const c = {
       req, res, url, query: Object.fromEntries(url.searchParams), params: {}, body: null, ip: clientIp(req, cfg.trustProxy), headers: req.headers, cookies: cookies(req),
-      setHeaders: {}, user: null, token: null, session: null,
+      setHeaders: {}, user: null, token: null, session: null, lang: I.normalize(req.headers["x-lang"]) || I.normalize(url.searchParams.get("lang")) || I.negotiate(req.headers["accept-language"], app.L ? app.L.defLang() : "fr"),
       json(status, obj) { const b = JSON.stringify(obj); res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...this.setHeaders }); res.end(b); },
       text(status, s, type = "text/plain; charset=utf-8", extra = {}) { res.writeHead(status, { "content-type": type, "cache-control": "no-store", ...this.setHeaders, ...extra }); res.end(s); },
       redirect(loc, status = 302) { res.writeHead(status, { location: loc, ...this.setHeaders }); res.end(); },
@@ -114,19 +115,19 @@ function createApp(app, router) {
     try {
       if (req.method === "GET" && url.pathname.startsWith("/static/")) {
         const rel = path.normalize(url.pathname.slice(8));
-        if (rel.startsWith("..") || path.isAbsolute(rel)) throw new U.HttpError(404, "Introuvable");
+        if (rel.startsWith("..") || path.isAbsolute(rel)) throw new U.HttpError(404, "err.not_found");
         const f = path.join(publicDir, rel);
-        if (!fs.existsSync(f) || !fs.statSync(f).isFile()) throw new U.HttpError(404, "Introuvable");
+        if (!fs.existsSync(f) || !fs.statSync(f).isFile()) throw new U.HttpError(404, "err.not_found");
         return c.file(f);
       }
       const m = router.match(req.method === "HEAD" ? "GET" : req.method, url.pathname);
-      if (!m.route) throw new U.HttpError(m.pathMatched ? 405 : 404, m.pathMatched ? "Méthode non autorisée." : "Introuvable.");
+      if (!m.route) throw new U.HttpError(m.pathMatched ? 405 : 404, m.pathMatched ? "err.method_not_allowed" : "err.not_found");
       c.params = m.params;
       if (["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) {
         const raw = await readBody(req, m.route.opts.bodyLimit);
         if (raw.length) {
-          if (!/json/.test(req.headers["content-type"] || "")) throw new U.HttpError(415, "JSON attendu.");
-          try { c.body = JSON.parse(raw.toString("utf8")); } catch { throw new U.HttpError(400, "JSON invalide."); }
+          if (!/json/.test(req.headers["content-type"] || "")) throw new U.HttpError(415, "err.json_expected");
+          try { c.body = JSON.parse(raw.toString("utf8")); } catch { throw new U.HttpError(400, "err.json_invalid"); }
         } else c.body = {};
       }
       await m.route.handler(c);
@@ -134,10 +135,10 @@ function createApp(app, router) {
       if (res.headersSent) return res.end();
       const st = e.status || 500;
       if (st >= 500) process.stderr.write(JSON.stringify({ type: "error", path: url.pathname, error: String(e && e.stack || e) }) + "\n");
-      const msg = st >= 500 ? "Erreur interne." : e.message;
+      const msg = st >= 500 ? I.t(c.lang, "err.internal") : e.key ? I.t(c.lang, e.key, e.vars) : e.message;
       if (e.retryAfter) c.setHeaders["retry-after"] = String(e.retryAfter);
       if (/^\/(api|mcp|ical)/.test(url.pathname)) c.json(st, { error: msg, ...(e.extra || {}) });
-      else c.text(st, `<!doctype html><meta charset=utf-8><title>${st}</title><link rel=stylesheet href=/static/app.css><main class=card><h1>${st}</h1><p>${U.esc(msg)}</p><p><a href=/>Retour</a></p></main>`, "text/html; charset=utf-8");
+      else c.text(st, `<!doctype html><html lang="${c.lang}"><meta charset=utf-8><title>${st}</title><link rel=stylesheet href=/static/app.css><main class=card><h1>${st}</h1><p>${U.esc(msg)}</p><p><a href=/>←</a></p></main>`, "text/html; charset=utf-8");
     }
   });
   server.requestTimeout = 30000; server.headersTimeout = 15000; server.keepAliveTimeout = 5000;

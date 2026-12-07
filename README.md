@@ -66,6 +66,12 @@ Administration → **Données personnelles** : purge automatique des rendez-vous
 
 La signature de l'id_token n'est pas revérifiée : il est reçu directement du point de terminaison de jeton en TLS (OIDC Core §3.1.3.7) ; `iss`, `aud`, `azp`, `nonce` et `exp` sont contrôlés. Aucune redirection n'est suivie et les points de terminaison exigent https. Les adresses privées sont autorisées volontairement (fournisseur sur votre réseau local).
 
+## Langues et courriels HTML
+
+- **Multilingue (fr, en)** : dictionnaires plats dans `src/locales/<code>.json` (clés stables, repli sur `fr`). Ajouter une langue = ajouter un fichier (`_name`, `_intl` + traductions) ; le serveur (`src/i18n.js`) et le navigateur (`public/i18n.js`, via `GET /api/i18n`) la prennent en compte. Langue du client : choix du sélecteur > langue du navigateur > réglage « langue par défaut » (`locale`). Elle est enregistrée dans `bookings.lang` et sert aux courriels. Les erreurs API portent une clé `err.*` traduite selon l'en-tête `x-lang` / `Accept-Language`. L'admin reste en français (clés `am.*` déjà prêtes en anglais).
+- **Fuseau du client** : case « afficher aussi à mon heure locale » (mémorisée) ; le fuseau est conservé (`bookings.client_tz`) et ajouté aux courriels.
+- **Courriels** : multipart texte + HTML (3 styles : Sobre, Moderne, Minimal ; tables, styles en ligne, 600 px, mode sombre toléré). Admin → *Modèles de courriels* : style global, sujet et corps par type (confirmation, rappel, annulation, déplacement, fermeture) et par langue, rappel propre à un service, aperçu en direct, envoi de test à soi-même, réinitialisation. Le corps est du texte ; variables `{{client_name}}`, `{{date}}`, `{{manage_url}}`… (liste blanche, voir `src/emailtpl.js`), jeton inconnu refusé à l'enregistrement, valeurs échappées, aucune évaluation.
+
 ## Configuration
 
 Tout se règle par variables d'environnement (`.env`) ; voir `.env.example`. Les réglages métier (marque, horaires, rappels…) se font dans l'interface.

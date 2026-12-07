@@ -20,22 +20,28 @@ const mount = (el, ...kids) => { clear(el).append(...kids.flat(Infinity).filter(
 let csrf = null;
 const setCsrf = (v) => { csrf = v; };
 async function api(method, url, body) {
-  const headers = { accept: "application/json" };
+  const headers = { accept: "application/json", "x-lang": I18N.lang };
   if (body !== undefined) headers["content-type"] = "application/json";
   if (csrf && method !== "GET") headers["x-csrf-token"] = csrf;
   const r = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), credentials: "same-origin" });
   let data = null; try { data = await r.json(); } catch {}
-  if (!r.ok) throw Object.assign(new Error((data && data.error) || `Erreur ${r.status}`), { status: r.status, data });
+  if (!r.ok) throw Object.assign(new Error((data && data.error) || t("common.error", { status: r.status })), { status: r.status, data });
   return data;
 }
 
 let TZ = "Europe/Paris";
 const setTz = (z) => { TZ = z; };
-const fmt = (ms, o, tz = TZ) => new Intl.DateTimeFormat("fr-FR", { timeZone: tz, ...o }).format(new Date(ms));
+const fmt = (ms, o, tz = TZ) => new Intl.DateTimeFormat(I18N.intl, { timeZone: tz, ...o }).format(new Date(ms));
 const fmtDay = (ms) => fmt(ms, { weekday: "long", day: "numeric", month: "long" });
 const fmtShortDay = (ms) => fmt(ms, { weekday: "short", day: "numeric", month: "short" });
 const fmtTime = (ms) => fmt(ms, { hour: "2-digit", minute: "2-digit" });
 const fmtFull = (ms) => fmt(ms, { weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" });
+/* Fuseau du visiteur, affiché en plus de celui de l'établissement s'il le demande (case à cocher mémorisée). */
+const MYTZ = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; } })();
+const myTzWanted = () => { try { return localStorage.getItem("rdv.mytz") === "1"; } catch { return false; } };
+const showMyTz = () => !!MYTZ && MYTZ !== TZ && myTzWanted();
+const myTime = (ms) => fmt(ms, { hour: "2-digit", minute: "2-digit" }, MYTZ);
+const myTimeFull = (ms) => t("book.my_time", { time: fmt(ms, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }, MYTZ), tz: MYTZ.replace(/_/g, " ") });
 const pad = (n) => String(n).padStart(2, "0");
 function parts(ms, tz = TZ) {
   const o = {}; for (const p of new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(new Date(ms))) o[p.type] = +p.value;
@@ -49,9 +55,11 @@ const addDaysKey = (key, n) => { const [y, m, d] = key.split("-").map(Number); c
 /** valeur d'un <input type=datetime-local> exprimée dans le fuseau de l'établissement -> ms UTC */
 function fromLocalInput(v) { const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(v || ""); return m ? zoned(+m[1], +m[2], +m[3], +m[4], +m[5]) : NaN; }
 function toLocalInput(ms) { const p = parts(ms); return `${p.year}-${pad(p.month)}-${pad(p.day)}T${pad(p.hour)}:${pad(p.minute)}`; }
-const money = (cents, cur = "EUR") => cents ? new Intl.NumberFormat("fr-FR", { style: "currency", currency: cur }).format(cents / 100) : "Gratuit";
-const LOC = { onsite: "Sur place", phone: "Par téléphone", visio: "Visioconférence", customer: "À votre adresse" };
-const STATUS = { confirmed: "Confirmé", cancelled: "Annulé", done: "Terminé", noshow: "Absent" };
+const money = (cents, cur = "EUR") => cents ? new Intl.NumberFormat(I18N.intl, { style: "currency", currency: cur }).format(cents / 100) : t("common.free");
+/* Libellés traduits à la demande (les objets restent indexables comme avant : LOC[x], STATUS[x], Object.entries(LOC)). */
+const dict = (prefix, keys) => new Proxy(Object.fromEntries(keys.map((k) => [k, 1])), { get: (o, k) => (typeof k === "string" && k in o ? t(prefix + k) : undefined), ownKeys: (o) => Reflect.ownKeys(o), getOwnPropertyDescriptor: (o, k) => (k in o ? { enumerable: true, configurable: true, value: t(prefix + k) } : undefined) });
+const LOC = dict("loc.", ["onsite", "phone", "visio", "customer"]);
+const STATUS = dict("status.", ["confirmed", "cancelled", "done", "noshow"]);
 
 function toast(msg, bad) {
   const t = h("div", { class: "toast" + (bad ? " bad" : ""), role: "status" }, msg);
@@ -107,4 +115,4 @@ const LOCICON = { onsite: "pin", phone: "phone", visio: "video", customer: "home
 const withIcon = (name, ...kids) => h("span", {}, icon(name), " ", ...kids);
 const initial = (s) => (String(s || "?").trim()[0] || "?").toUpperCase();
 function brandBadge(cfg) { return cfg.logo_url ? h("img", { class: "logo", src: cfg.logo_url, alt: "" }) : null; }
-function poweredBy() { return h("span", { class: "pw" }, "Propulsé par ", h("a", { href: "https://github.com/Sylvaiinn/rdvisio", target: "_blank", rel: "noopener noreferrer" }, "Rdvisio")); }
+function poweredBy() { return h("span", { class: "pw" }, t("common.powered_by") + " ", h("a", { href: "https://github.com/Sylvaiinn/rdvisio", target: "_blank", rel: "noopener noreferrer" }, "Rdvisio")); }

@@ -8,43 +8,44 @@ const MONTHS_CACHE = new Map();
 const monthKey = (y, m) => `${y}-${pad(m)}`;
 const firstOf = (key) => key + "-01";
 
+/** Recharge la configuration (textes et vocabulaire dans la langue choisie) puis réaffiche. */
+async function reload() { CFG = null; MONTHS_CACHE.clear(); await route(); }
 function shell(...kids) {
   return h("div", { class: "shell" },
-    h("header", { class: "topbar" }, brandBadge(CFG), h("div", {}, h("h1", {}, CFG.name), CFG.tagline && !S ? h("p", {}, CFG.tagline) : null)),
+    h("header", { class: "topbar" }, brandBadge(CFG), h("div", {}, h("h1", {}, CFG.name), CFG.tagline && !S ? h("p", {}, CFG.tagline) : null), h("div", { class: "grow" }), I18N.picker(reload)),
     ...kids,
-    h("footer", { class: "foot muted small" }, CFG.footer, CFG.footer && CFG.legal_url ? " · " : null, CFG.legal_url ? h("a", { href: CFG.legal_url, rel: "noopener noreferrer", target: "_blank" }, "Mentions légales") : null,
+    h("footer", { class: "foot muted small" }, CFG.footer, CFG.footer && CFG.legal_url ? " · " : null, CFG.legal_url ? h("a", { href: CFG.legal_url, rel: "noopener noreferrer", target: "_blank" }, t("book.legal")) : null,
       CFG.powered_by ? h("div", {}, poweredBy()) : null));
 }
 function nav(path) { history.pushState({}, "", path + (qs.get("embed") ? "?embed=1" : "")); S = null; route(); }
 
 async function route() {
   const slug = location.pathname.replace(/^\/book\/?/, "").split("/")[0];
-  if (!CFG) CFG = await api("GET", "/api/public/config");
+  if (!CFG) { await I18N.init(); CFG = await api("GET", "/api/public/config"); I18N.setVocab(CFG.vocab); }
   setTz(CFG.tz); document.title = CFG.name;
-  if (CFG.needs_setup) return mount(root, h("main", { class: "card" }, h("h2", {}, "Bienvenue"), h("p", {}, "L'installation n'est pas terminée."), h("a", { class: "btn primary", href: "/admin" }, "Configurer l'application")));
-  if (!CFG.enabled) return mount(root, shell(h("div", { class: "card empty" }, icon("ban"), h("strong", {}, "Réservations fermées"), h("span", {}, "Les réservations en ligne sont momentanément fermées."))));
+  if (CFG.needs_setup) return mount(root, h("main", { class: "card" }, h("h2", {}, t("book.welcome")), h("p", {}, t("book.setup_incomplete")), h("a", { class: "btn primary", href: "/admin" }, t("book.configure"))));
+  if (!CFG.enabled) return mount(root, shell(h("div", { class: "card empty" }, icon("ban"), h("strong", {}, t("book.closed_title")), h("span", {}, t("book.closed_text")))));
   if (!slug) return home();
   const svc = CFG.services.find((x) => x.slug === slug);
-  if (!svc) return mount(root, shell(h("div", { class: "card empty" }, icon("search" in ICONS ? "search" : "info"), h("strong", {}, "Ce service n'existe pas"), h("button", { on: { click: () => nav("/book") } }, "Voir les services"))));
+  if (!svc) return mount(root, shell(h("div", { class: "card empty" }, icon("info"), h("strong", {}, t("book.no_such_service")), h("button", { on: { click: () => nav("/book") } }, t("book.see_services")))));
   if (!S || S.svc.slug !== slug) {
     const start = qs.get("date") && /^\d{4}-\d{2}-\d{2}$/.test(qs.get("date")) ? qs.get("date") : todayKey();
     S = { svc, ym: start.slice(0, 7), day: qs.get("date") || null, slot: null, step: 1, slots: [] };
-  }
+  } else S.svc = svc;
   await pick();
 }
 
 /* ---------- accueil : choix du service ---------- */
 function home() {
-  const v = CFG.vocab;
-  if (!CFG.services.length) return mount(root, shell(h("div", { class: "card empty" }, h("p", {}, "Aucun service n'est ouvert à la réservation pour le moment. Revenez bientôt."))));
+  if (!CFG.services.length) return mount(root, shell(h("div", { class: "card empty" }, h("p", {}, t("book.no_services")))));
   if (CFG.services.length === 1 && !qs.get("list")) { history.replaceState({}, "", "/book/" + CFG.services[0].slug + (qs.get("embed") ? "?embed=1" : "")); return route(); }
   const cards = CFG.services.map((s) => {
     const b = h("button", { class: "svc", on: { click: () => nav("/book/" + s.slug) } },
       h("div", { class: "ic" }, icon(LOCICON[s.location] || "calendar", "lg")), h("strong", {}, s.name), s.description ? h("p", {}, s.description) : null,
-      h("div", { class: "meta" }, h("span", {}, icon("clock"), s.duration_min + " min"), h("span", {}, money(s.price_cents, s.currency)), h("span", {}, icon(LOCICON[s.location] || "pin"), LOC[s.location])));
+      h("div", { class: "meta" }, h("span", {}, icon("clock"), t("book.min", { n: s.duration_min })), h("span", {}, money(s.price_cents, s.currency)), h("span", {}, icon(LOCICON[s.location] || "pin"), LOC[s.location])));
     b.style.setProperty("--c", s.color); return b;
   });
-  mount(root, shell(h("section", { class: "hero" }, h("h2", {}, `Choisissez votre ${v.appointment}`), h("p", {}, CFG.tagline)), h("div", { class: "svc-grid" }, cards)));
+  mount(root, shell(h("section", { class: "hero" }, h("h2", {}, t("book.choose_appointment")), h("p", {}, CFG.tagline)), h("div", { class: "svc-grid" }, cards)));
 }
 
 /* ---------- service : calendrier, horaires, formulaire ---------- */
@@ -71,22 +72,26 @@ const daysMap = () => { const m = new Map(); for (const x of S.slots) { const k 
 function infoPanel() {
   const s = S.svc;
   return h("aside", { class: "info" },
-    h("button", { class: "link back", on: { click: () => (S.step === 3 && !qs.get("embed-lock") ? (S.slot = null, pick()) : nav("/book" + (CFG.services.length > 1 ? "?list=1" : ""))) } }, icon("left"), S.step === 3 ? "Changer d'horaire" : "Tous les services"),
+    h("button", { class: "link back", on: { click: () => (S.step === 3 && !qs.get("embed-lock") ? (S.slot = null, pick()) : nav("/book" + (CFG.services.length > 1 ? "?list=1" : ""))) } }, icon("left"), S.step === 3 ? t("book.change_time") : t("book.all_services")),
     h("h2", {}, s.name),
-    h("div", { class: "meta" }, h("span", {}, icon("clock"), s.duration_min + " minutes"), h("span", {}, money(s.price_cents, s.currency)),
-      h("span", {}, icon(LOCICON[s.location] || "pin"), LOC[s.location] + (s.location_detail ? " — " + s.location_detail : "")), s.visio ? h("span", {}, icon("video"), "Lien de visioconférence fourni") : null,
-      s.capacity > 1 ? h("span", {}, icon("users"), `${s.capacity} places par session`) : null),
+    h("div", { class: "meta" }, h("span", {}, icon("clock"), t("book.minutes", { n: s.duration_min })), h("span", {}, money(s.price_cents, s.currency)),
+      h("span", {}, icon(LOCICON[s.location] || "pin"), LOC[s.location] + (s.location_detail ? " — " + s.location_detail : "")), s.visio ? h("span", {}, icon("video"), t("book.visio_link")) : null,
+      s.capacity > 1 ? h("span", {}, icon("users"), t("book.capacity", { n: s.capacity })) : null),
     s.description ? h("p", { class: "desc" }, s.description) : null,
-    h("p", { class: "muted small" }, s.cancel_limit_hours ? `Annulation ou report possibles jusqu'à ${s.cancel_limit_hours} h avant le ${CFG.vocab.appointment}.` : `Annulation ou report possibles à tout moment.`, s.notice_hours >= 1 ? ` Réservation au moins ${s.notice_hours} h à l'avance.` : ""),
+    h("p", { class: "muted small" }, s.cancel_limit_hours ? t("book.cancel_until", { n: s.cancel_limit_hours }) : t("book.cancel_anytime"), s.notice_hours >= 1 ? " " + t("book.notice", { n: s.notice_hours }) : ""),
     h("div", { class: "steps", "aria-hidden": "true" }, [1, 2, 3].map((i) => h("i", { class: i <= S.step ? "on" : "" }))));
 }
 function render() {
-  const s = S.svc;
   mount(root, shell(h("div", { class: "split" }, infoPanel(), h("section", { class: "main", id: "main" }, S.step === 3 ? form() : calendar()))));
   if (S.step === 3) { const n = $("#bk-name"); n && n.focus({ preventScroll: false }); }
-  void s;
 }
 
+/** Fuseau du visiteur : case à cocher (mémorisée) quand il diffère de celui de l'établissement. */
+function tzBox() {
+  const same = !MYTZ || MYTZ === CFG.tz;
+  return h("div", { class: "tzline" }, icon("clock"), t("book.times_shown", { tz: CFG.tz.replace(/_/g, " ") }),
+    same ? null : h("label", { class: "tzchk" }, h("input", { type: "checkbox", checked: myTzWanted(), on: { change: (e) => { try { localStorage.setItem("rdv.mytz", e.target.checked ? "1" : "0"); } catch { /* ignoré */ } render(); } } }), " " + t("book.my_tz", { tz: MYTZ.replace(/_/g, " ") })));
+}
 function calendar() {
   const [y, m] = S.ym.split("-").map(Number);
   const byDay = daysMap();
@@ -95,50 +100,52 @@ function calendar() {
   const nd = new Date(Date.UTC(y, m, 0)).getUTCDate();
   const today = todayKey(), minYm = today.slice(0, 7);
   const maxMs = Date.now() + S.svc.max_days_ahead * 864e5, maxYm = dayKey(maxMs).slice(0, 7);
-  const grid = h("div", { class: "cal", role: "grid", "aria-label": monthName }, ["lun", "mar", "mer", "jeu", "ven", "sam", "dim"].map((d) => h("div", { class: "dow" }, d)));
+  const dows = [1, 2, 3, 4, 5, 6, 7].map((d) => fmt(Date.UTC(2024, 0, d), { weekday: "short" }, "UTC")); // 1er janvier 2024 = lundi
+  const grid = h("div", { class: "cal", role: "grid", "aria-label": monthName }, dows.map((d) => h("div", { class: "dow" }, d)));
   for (let i = 0; i < lead; i++) grid.append(h("div", { class: "day out" }));
   for (let d = 1; d <= nd; d++) {
     const key = `${S.ym}-${pad(d)}`, has = byDay.has(key);
-    grid.append(h("button", { class: "day" + (has ? " has" : "") + (S.day === key ? " sel" : "") + (key === today ? " today" : ""), disabled: !has, "aria-label": fmtDay(zoned(y, m, d, 12, 0)) + (has ? "" : " : indisponible"), "aria-pressed": has ? String(S.day === key) : null, on: { click: () => { S.day = key; render(); } } }, String(d)));
+    grid.append(h("button", { class: "day" + (has ? " has" : "") + (S.day === key ? " sel" : "") + (key === today ? " today" : ""), disabled: !has, "aria-label": has ? fmtDay(zoned(y, m, d, 12, 0)) : t("book.day_unavailable", { date: fmtDay(zoned(y, m, d, 12, 0)) }), "aria-pressed": has ? String(S.day === key) : null, on: { click: () => { S.day = key; render(); } } }, String(d)));
   }
-  const list = S.day && byDay.get(S.day);
-  const times = h("div", { class: "times" }, list ? [h("h3", {}, fmtDay(list[0].start)), list.map((x) => h("button", { class: "time", on: { click: () => { S.slot = x; pick(); } } }, fmtTime(x.start), x.spots ? h("small", {}, `${x.spots} pl.`) : null))]
-    : [h("div", { class: "empty" }, icon("calendar"), h("span", {}, S.slots.length ? "Choisissez un jour en couleur." : "Aucun créneau ce mois-ci."))]);
+  const list = S.day && byDay.get(S.day), mine = showMyTz();
+  const times = h("div", { class: "times" }, list ? [h("h3", {}, fmtDay(list[0].start)), list.map((x) => h("button", { class: "time", title: mine ? myTimeFull(x.start) : null, on: { click: () => { S.slot = x; pick(); } } }, fmtTime(x.start), x.spots ? h("small", {}, t("book.spots", { n: x.spots })) : null, mine ? h("small", {}, myTime(x.start)) : null))]
+    : [h("div", { class: "empty" }, icon("calendar"), h("span", {}, S.slots.length ? t("book.pick_day") : t("book.no_slots_month")))]);
   const wl = CFG.waitlist && !S.slots.length ? waitlist() : null;
-  return h("div", {}, h("h2", {}, "Choisissez une date"),
+  return h("div", {}, h("h2", {}, t("book.choose_date")),
     h("div", { class: "pickgrid" }, h("div", {}, h("div", { class: "cal-head" }, h("h3", {}, monthName), h("div", { class: "cal-nav" },
-      h("button", { "aria-label": "Mois précédent", disabled: S.ym <= minYm, on: { click: () => shiftMonth(-1) } }, icon("left")), h("button", { "aria-label": "Mois suivant", disabled: S.ym >= maxYm, on: { click: () => shiftMonth(1) } }, icon("right")))), grid), times),
-    h("div", { class: "tzline" }, icon("clock"), `Heures affichées : ${CFG.tz.replace("_", " ")}`), wl);
+      h("button", { "aria-label": t("book.prev_month"), disabled: S.ym <= minYm, on: { click: () => shiftMonth(-1) } }, icon("left")), h("button", { "aria-label": t("book.next_month"), disabled: S.ym >= maxYm, on: { click: () => shiftMonth(1) } }, icon("right")))), grid), times),
+    tzBox(), wl);
 }
 async function shiftMonth(d) { const [y, m] = S.ym.split("-").map(Number); const n = new Date(Date.UTC(y, m - 1 + d, 1)); S.ym = monthKey(n.getUTCFullYear(), n.getUTCMonth() + 1); S.day = null; render(); try { await loadMonth(); } catch (e) { return toast(e.message, true); } const bd = daysMap(); S.day = [...bd.keys()][0] || null; render(); }
 
 function waitlist() {
   const f = h("form", { class: "notice", on: { submit: async (e) => {
     e.preventDefault(); const d = new FormData(f);
-    try { await api("POST", "/api/public/waitlist", { slug: S.svc.slug, date: S.day || todayKey(), name: d.get("name"), email: d.get("email"), website: d.get("website"), ticket: CFG.ticket }); mount(f, icon("check"), "Vous serez prévenu par e-mail si une place se libère."); }
+    try { await api("POST", "/api/public/waitlist", { slug: S.svc.slug, date: S.day || todayKey(), name: d.get("name"), email: d.get("email"), website: d.get("website"), lang: I18N.lang, ticket: CFG.ticket }); mount(f, icon("check"), t("wl.done")); }
     catch (err) { toast(err.message, true); CFG = await api("GET", "/api/public/config"); }
-  } } }, h("div", { style: "flex:1" }, h("strong", {}, "Complet ? Prévenez-moi si une place se libère"), h("div", { class: "row mid", style: "margin-top:8px" }, h("input", { name: "name", placeholder: "Nom", required: true, "aria-label": "Nom" }), h("input", { name: "email", type: "email", placeholder: "E-mail", required: true, "aria-label": "E-mail" }),
-    h("div", { class: "hp", "aria-hidden": "true" }, h("input", { name: "website", tabindex: "-1", autocomplete: "off" })), h("button", {}, "M'avertir"))));
+  } } }, h("div", { style: "flex:1" }, h("strong", {}, t("wl.title")), h("div", { class: "row mid", style: "margin-top:8px" }, h("input", { name: "name", placeholder: t("common.name"), required: true, "aria-label": t("common.name") }), h("input", { name: "email", type: "email", placeholder: t("common.email"), required: true, "aria-label": t("common.email") }),
+    h("div", { class: "hp", "aria-hidden": "true" }, h("input", { name: "website", tabindex: "-1", autocomplete: "off" })), h("button", {}, t("wl.submit")))));
   return f;
 }
 
 function form() {
-  const s = S.svc, v = CFG.vocab;
+  const s = S.svc;
+  const opt = (label, required) => (required ? label : t("form.optional", { label }));
   const f = h("form", { id: "bk-form", on: { submit: submit } },
-    h("h2", {}, "Vos coordonnées"),
-    h("div", { class: "chosen" }, icon("calendar"), fmtFull(S.slot.start)),
+    h("h2", {}, t("form.title")),
+    h("div", { class: "chosen" }, icon("calendar"), fmtFull(S.slot.start), showMyTz() ? h("div", { class: "muted small" }, myTimeFull(S.slot.start)) : null),
     h("div", { class: "form-grid" },
-      h("div", {}, h("label", { for: "bk-name" }, "Nom et prénom"), h("input", { id: "bk-name", name: "name", required: true, minLength: 2, maxLength: 120, autocomplete: "name" })),
-      h("div", {}, h("label", { for: "bk-email" }, "E-mail"), h("input", { id: "bk-email", name: "email", type: "email", required: true, autocomplete: "email" })),
-      h("div", { class: "full" }, h("label", { for: "bk-phone" }, "Téléphone" + (s.require_phone ? "" : " (facultatif)")), h("input", { id: "bk-phone", name: "phone", type: "tel", required: s.require_phone, autocomplete: "tel" })),
-      s.questions.map((q) => h("div", { class: "full" }, h("label", { for: "q-" + q.id }, q.label + (q.required ? "" : " (facultatif)")),
+      h("div", {}, h("label", { for: "bk-name" }, t("form.name")), h("input", { id: "bk-name", name: "name", required: true, minLength: 2, maxLength: 120, autocomplete: "name" })),
+      h("div", {}, h("label", { for: "bk-email" }, t("form.email")), h("input", { id: "bk-email", name: "email", type: "email", required: true, autocomplete: "email" })),
+      h("div", { class: "full" }, h("label", { for: "bk-phone" }, opt(t("form.phone"), s.require_phone)), h("input", { id: "bk-phone", name: "phone", type: "tel", required: s.require_phone, autocomplete: "tel" })),
+      s.questions.map((q) => h("div", { class: "full" }, h("label", { for: "q-" + q.id }, opt(q.label, q.required)),
         q.type === "textarea" ? h("textarea", { id: "q-" + q.id, name: "q_" + q.id, required: q.required, maxLength: 1000 })
           : q.type === "select" ? h("select", { id: "q-" + q.id, name: "q_" + q.id, required: q.required }, h("option", { value: "" }, "—"), (q.options || []).map((o) => h("option", {}, o)))
             : h("input", { id: "q-" + q.id, name: "q_" + q.id, required: q.required, maxLength: 1000 }))),
-      h("div", { class: "full" }, h("label", { for: "bk-notes" }, "Un message ? (facultatif)"), h("textarea", { id: "bk-notes", name: "notes", maxLength: 2000 }))),
-    h("div", { class: "hp", "aria-hidden": "true" }, h("label", {}, "Ne pas remplir"), h("input", { name: "website", tabindex: "-1", autocomplete: "off" })),
-    h("p", { class: "muted small", style: "margin-top:14px" }, `Vos informations servent uniquement à gérer ce ${v.appointment}.`),
-    h("div", { id: "bk-err" }), h("button", { class: "primary big", type: "submit" }, icon("check"), `Confirmer le ${v.appointment}`));
+      h("div", { class: "full" }, h("label", { for: "bk-notes" }, t("form.optional", { label: t("form.message") })), h("textarea", { id: "bk-notes", name: "notes", maxLength: 2000 }))),
+    h("div", { class: "hp", "aria-hidden": "true" }, h("label", {}, t("form.honeypot")), h("input", { name: "website", tabindex: "-1", autocomplete: "off" })),
+    h("p", { class: "muted small", style: "margin-top:14px" }, t("form.privacy")),
+    h("div", { id: "bk-err" }), h("button", { class: "primary big", type: "submit" }, icon("check"), t("form.confirm")));
   return f;
 }
 async function submit(e) {
@@ -147,7 +154,7 @@ async function submit(e) {
   const answers = {}; for (const q of S.svc.questions) answers[q.id] = d.get("q_" + q.id) || "";
   btn.disabled = true;
   try {
-    const r = await api("POST", "/api/public/bookings", { slug: S.svc.slug, start: S.slot.start, name: d.get("name"), email: d.get("email"), phone: d.get("phone"), notes: d.get("notes"), answers, website: d.get("website"), ticket: CFG.ticket });
+    const r = await api("POST", "/api/public/bookings", { slug: S.svc.slug, start: S.slot.start, name: d.get("name"), email: d.get("email"), phone: d.get("phone"), notes: d.get("notes"), answers, website: d.get("website"), lang: I18N.lang, client_tz: showMyTz() ? MYTZ : undefined, ticket: CFG.ticket });
     MONTHS_CACHE.clear(); done(r);
   } catch (err) {
     mount($("#bk-err"), notice(err.message)); btn.disabled = false;
@@ -156,16 +163,16 @@ async function submit(e) {
   }
 }
 function done(r) {
-  const b = r.booking, v = CFG.vocab;
-  const row = (ic, t, sub) => h("div", { class: "r" }, icon(ic), h("div", {}, h("b", {}, t), sub ? h("span", {}, sub) : null));
+  const b = r.booking;
+  const row = (ic, t0, sub) => h("div", { class: "r" }, icon(ic), h("div", {}, h("b", {}, t0), sub ? h("span", {}, sub) : null));
   mount(root, shell(h("div", { class: "ticket" },
-    h("div", { class: "top" }, h("div", { class: "okmark" }, icon("check")), h("h2", {}, v.appointment[0].toUpperCase() + v.appointment.slice(1) + " confirmé"), h("p", {}, r.message + (CFG.email ? " Un e-mail de confirmation vous a été envoyé." : ""))),
+    h("div", { class: "top" }, h("div", { class: "okmark" }, icon("check")), h("h2", {}, t("done.title")), h("p", {}, r.message + (CFG.email ? " " + t("done.email_sent") : ""))),
     h("div", { class: "perf" }),
     h("div", { class: "body" }, h("div", { class: "rows" },
-      row("sparkles", b.service.name, `${b.service.duration_min} min · ${money(b.service.price_cents, b.service.currency)}`), row("calendar", fmtFull(b.start)), row(LOCICON[b.service.location] || "pin", LOC[b.service.location], b.service.location_detail),
-      b.visio_url ? row("video", "Visioconférence", h("a", { href: b.visio_url, rel: "noopener noreferrer" }, "Rejoindre la salle")) : null, row("key", "Référence", h("span", { class: "ref" }, b.ref))),
-      h("div", { class: "acts" }, h("a", { class: "btn primary", href: `/booking/${r.token}` }, icon("pencil"), "Modifier ou annuler"), h("a", { class: "btn", href: `/booking/${r.token}/ics` }, icon("download"), "Ajouter à mon agenda")),
-      h("p", { class: "muted small", style: "margin:16px 0 0" }, "Conservez cette page : le lien permet de modifier ou d'annuler sans compte." + (CFG.email ? " Il figure aussi dans l'e-mail." : ""))))));
+      row("sparkles", b.service.name, `${t("book.min", { n: b.service.duration_min })} · ${money(b.service.price_cents, b.service.currency)}`), row("calendar", fmtFull(b.start), showMyTz() ? myTimeFull(b.start) : null), row(LOCICON[b.service.location] || "pin", LOC[b.service.location], b.service.location_detail),
+      b.visio_url ? row("video", t("done.visio"), h("a", { href: b.visio_url, rel: "noopener noreferrer" }, t("done.join"))) : null, row("key", t("done.ref"), h("span", { class: "ref" }, b.ref))),
+      h("div", { class: "acts" }, h("a", { class: "btn primary", href: `/booking/${r.token}` }, icon("pencil"), t("done.manage")), h("a", { class: "btn", href: `/booking/${r.token}/ics` }, icon("download"), t("done.calendar"))),
+      h("p", { class: "muted small", style: "margin:16px 0 0" }, t("done.keep") + (CFG.email ? t("done.keep_email") : ""))))));
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 window.addEventListener("popstate", () => { S = null; route(); });

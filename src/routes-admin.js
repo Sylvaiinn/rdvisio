@@ -6,6 +6,8 @@ const { TEMPLATES } = require("./templates");
 const { SCOPES } = require("./auth");
 const P = require("./policies");
 const Hol = require("./holidays");
+const I = require("./i18n");
+const E = require("./emailtpl");
 
 const LOCATIONS = ["onsite", "phone", "visio", "customer"];
 const VISIO = ["none", "link", "jitsi"];
@@ -154,7 +156,21 @@ function register(app, router) {
   });
 
   /* ---------- services ---------- */
-  const svcRow = (s) => ({ ...s, active: !!s.active, require_phone: !!s.require_phone, questions: JSON.parse(s.questions || "[]"), reminder_hours: P.parseReminders(s.reminder_hours), resource_ids: db.prepare("SELECT resource_id FROM service_resources WHERE service_id=?").all(s.id).map((r) => r.resource_id) });
+  const parseTpl = (v) => { try { return v ? JSON.parse(v) : {}; } catch { return {}; } };
+  /** { fr: {subject, body}, en: {...} } -> JSON validé (jetons connus seulement) ou null. */
+  function cleanTplMap(m) {
+    if (m === null || m === "") return null;
+    if (typeof m !== "object" || Array.isArray(m)) throw new U.HttpError(400, "err.tpl_invalid");
+    const out = {};
+    for (const [lang, v] of Object.entries(m)) {
+      if (!I.supported(lang)) throw new U.HttpError(400, "err.tpl_lang");
+      if (!v || typeof v !== "object") continue;
+      const subject = E.normalizeField(v.subject || "", "subject"), body = E.normalizeField(v.body || "", "body");
+      if (subject || body) out[lang] = { subject, body };
+    }
+    return Object.keys(out).length ? JSON.stringify(out) : null;
+  }
+  const svcRow = (s) => ({ ...s, active: !!s.active, require_phone: !!s.require_phone, questions: JSON.parse(s.questions || "[]"), reminder_hours: P.parseReminders(s.reminder_hours), reminder_tpl: parseTpl(s.reminder_tpl), resource_ids: db.prepare("SELECT resource_id FROM service_resources WHERE service_id=?").all(s.id).map((r) => r.resource_id) });
   function svcData(b, cur = {}) {
     const o = {};
     const set = (k, v) => { o[k] = v; };
@@ -178,6 +194,7 @@ function register(app, router) {
     if (b.require_phone !== undefined) set("require_phone", b.require_phone ? 1 : 0);
     if (b.color !== undefined) { if (!/^#[0-9a-fA-F]{6}$/.test(b.color)) throw new U.HttpError(400, "Couleur invalide."); set("color", b.color); }
     Object.assign(o, P.validateServicePolicies(b));
+    if (b.reminder_tpl !== undefined) o.reminder_tpl = cleanTplMap(b.reminder_tpl);
     if (b.questions !== undefined) {
       if (!Array.isArray(b.questions) || b.questions.length > 10) throw new U.HttpError(400, "10 questions au plus.");
       set("questions", JSON.stringify(b.questions.map((q, i) => {
@@ -602,6 +619,74 @@ function register(app, router) {
     } catch (e) { audit.log(ctx, "smtp.test", {}, { to, ok: false }); c.json(200, { ok: false, error: String(e.message).slice(0, 300) }); }
   });
   router.get("/api/admin/outbox", (c) => { A(c, "config:write"); c.json(200, { smtp: !!app.mail.smtpConfig(), items: db.prepare("SELECT id,to_addr,subject,kind,status,attempts,last_error,created_at,sent_at FROM outbox ORDER BY id DESC LIMIT 50").all() }); });
+
+  /* ---------- modèles de courriel : style global, textes par type et par langue, aperçu, test ---------- */
+  const previews = new Map(); // id -> { uid, html, ts } : l'aperçu est servi par une page dédiée (CSP propre), jamais par srcdoc
+  const tplStore = () => settings.raw("email_templates") || {};
+  const checkType = (t) => { if (!E.TYPES.includes(t)) throw new U.HttpError(400, "err.tpl_type"); return t; };
+  const checkLang = (l) => { if (!I.supported(l)) throw new U.HttpError(400, "err.tpl_lang"); return l; };
+  router.get("/api/admin/email/config", (c) => {
+    A(c, "config:write");
+    const langs = I.langs(), store = tplStore(), defaults = {}, templates = {};
+    for (const t of E.TYPES) { defaults[t] = {}; templates[t] = {}; for (const { code } of langs) {
+      defaults[t][code] = { subject: I.t(code, `mail.${t}.subject`), body: I.t(code, `mail.${t}.body`) };
+      const ov = (store[t] || {})[code] || {};
+      templates[t][code] = { subject: ov.subject || "", body: ov.body || "", custom: !!(ov.subject || ov.body) };
+    } }
+    c.json(200, { layout: settings.get("email_layout"), layouts: E.LAYOUTS, langs, default_lang: app.L.defLang(), types: E.TYPES.map((id) => ({ id, labels: Object.fromEntries(langs.map((l) => [l.code, I.t(l.code, "mail.type." + id)])) })), tokens: E.TOKENS, templates, defaults,
+      services: db.prepare("SELECT id,name FROM services ORDER BY position,id").all(), smtp: !!app.mail.smtpConfig() });
+  });
+  router.put("/api/admin/email/template", (c) => {
+    const ctx = A(c, "config:write"); const b = c.body || {};
+    const type = checkType(b.type), lang = checkLang(b.lang);
+    const store = tplStore(); store[type] = store[type] || {};
+    const subject = b.reset ? "" : E.normalizeField(b.subject || "", "subject"), body = b.reset ? "" : E.normalizeField(b.body || "", "body");
+    if (subject || body) store[type][lang] = { subject, body }; else delete store[type][lang];
+    if (!Object.keys(store[type]).length) delete store[type];
+    settings.put("email_templates", store);
+    audit.log(ctx, "email.template", { type: "settings" }, { type, lang, reset: !subject && !body });
+    c.json(200, { ok: true, custom: !!(subject || body) });
+  });
+  /** Compose un exemple (réservation fictive) avec des textes éventuellement non enregistrés. */
+  function sampleMessage(b, lang) {
+    const type = checkType(b.type); checkLang(lang);
+    if (b.layout !== undefined && !E.LAYOUTS.includes(b.layout)) throw new U.HttpError(400, "err.tpl_layout");
+    let tpl = app.mail.template(type, lang, b.service_id ? +b.service_id : null);
+    const subject = E.normalizeField(b.subject || "", "subject"), body = E.normalizeField(b.body || "", "body");
+    tpl = { subject: subject || tpl.subject, body: body || tpl.body };
+    const tz = settings.get("tz"), start = Date.now() + 3 * 864e5;
+    const svc = b.service_id ? db.prepare("SELECT * FROM services WHERE id=?").get(+b.service_id) : null;
+    const sample = { name: I.t(lang, "mail.preview_sample_name"), email: "client@example.org", lang, start, end: start + 3600000, ref: "AB3CD4EF", visio_url: "", client_tz: tz === "America/New_York" ? "Europe/Paris" : "America/New_York",
+      service: { id: svc ? svc.id : null, name: svc ? svc.name : I.t(lang, "mail.preview_sample_service"), duration_min: svc ? svc.duration_min : 60, location: svc ? svc.location : "onsite", location_detail: svc ? svc.location_detail : "" } };
+    const extra = type === "cancellation" ? { reason: "—", reason_line: I.t(lang, "mail.reason_line", { reason: "—" }) } : type === "closure" ? { closure_info: I.t(lang, "mail.closure_info", { label: "—" }) } : {};
+    return app.mail.compose(type, sample, { lang, token: type === "reminder" || type === "cancellation" || type === "closure" ? null : "preview-sample-token-0123456789", template: tpl, layout: b.layout, extra });
+  }
+  router.post("/api/admin/email/preview", (c) => {
+    A(c, "config:write"); const b = c.body || {};
+    const m = sampleMessage(b, checkLang(b.lang));
+    for (const [k, v] of previews) if (Date.now() - v.ts > 600000) previews.delete(k);
+    const id = U.rand(12); previews.set(id, { uid: c.user.id, html: m.html, ts: Date.now() });
+    c.json(200, { id, url: `/admin/email-preview/${id}`, subject: m.subject, text: m.text });
+  });
+  router.get("/admin/email-preview/:id", (c) => {
+    auth.resolve(c);
+    const p = previews.get(c.params.id);
+    if (!c.user || !p || p.uid !== c.user.id) throw new U.HttpError(404, "err.not_found");
+    c.text(200, p.html, "text/html; charset=utf-8", { "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'", "x-frame-options": "SAMEORIGIN" });
+  });
+  router.post("/api/admin/email/test", async (c) => {
+    const ctx = A(c, "config:write"); sessionOnly(c); const b = c.body || {};
+    const to = c.user.email;
+    if (!U.validEmail(to)) throw new U.HttpError(400, "Adresse invalide.");
+    const m = sampleMessage(b, checkLang(b.lang));
+    const sc = app.mail.smtpConfig(); if (!sc) throw new U.HttpError(409, "SMTP non configuré.");
+    if (!limiter.hit("mail-test:" + c.user.id, 10, 600000)) throw new U.HttpError(429, "Trop d'essais.");
+    try {
+      await require("./smtp").send(sc, { to, subject: "[TEST] " + m.subject, body: m.text, html: m.html });
+      audit.log(ctx, "email.test", {}, { to, type: b.type, lang: b.lang, ok: true }); c.json(200, { ok: true, to });
+    } catch (e) { audit.log(ctx, "email.test", {}, { to, ok: false }); c.json(200, { ok: false, error: String(e.message).slice(0, 300) }); }
+  });
+  router.get("/api/admin/locales", (c) => { A(c, "config:write"); c.json(200, { langs: I.langs(), default: app.L.defLang() }); });
   router.post("/api/admin/mail/test", (c) => {
     const ctx = A(c, "config:write"); const to = (c.body || {}).to || (c.user && c.user.email);
     if (!U.validEmail(to)) throw new U.HttpError(400, "Adresse invalide.");

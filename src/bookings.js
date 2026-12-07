@@ -27,7 +27,7 @@ function make(app) {
     return {
       id: b.id, ref: b.ref, status: b.status, start: b.start_ts, end: b.end_ts, name: b.name, email: b.email, phone: b.phone,
       notes: b.notes, answers: JSON.parse(b.answers || "{}"), resource_id: b.resource_id, visio_url: b.visio_url, source: b.source,
-      created_at: b.created_at, updated_at: b.updated_at, sequence: b.seq || 0, cancel_reason: b.cancel_reason,
+      lang: b.lang || null, client_tz: b.client_tz || null, created_at: b.created_at, updated_at: b.updated_at, sequence: b.seq || 0, cancel_reason: b.cancel_reason,
       service: s ? { id: s.id, slug: s.slug, name: s.name, duration_min: s.duration_min, location: s.location, location_detail: s.location_detail, price_cents: s.price_cents, currency: s.currency, cancel_limit_hours: P.cancelLimitHours(s, settings) } : null,
       ...extra,
     };
@@ -40,34 +40,35 @@ function make(app) {
   /** Crée une réservation. Retourne { booking, token }. */
   function create(ctx, input, opts = {}) {
     const service = typeof input.service === "object" ? input.service : getService.get(input.serviceId);
-    if (!service || !service.active) throw new U.HttpError(404, "Service introuvable.");
+    if (!service || !service.active) throw new U.HttpError(404, "err.service_not_found");
     const name = U.clean(input.name, 120), email = U.clean(input.email, 254).toLowerCase();
-    if (name.length < 2) throw new U.HttpError(400, "Nom requis.");
-    if (!U.validEmail(email)) throw new U.HttpError(400, "Adresse e-mail invalide.");
+    if (name.length < 2) throw new U.HttpError(400, "err.name_required");
+    if (!U.validEmail(email)) throw new U.HttpError(400, "err.email_invalid");
     const phone = U.clean(input.phone || "", 30);
-    if (service.require_phone && !opts.force && phone.length < 6) throw new U.HttpError(400, "Numéro de téléphone requis.");
+    if (service.require_phone && !opts.force && phone.length < 6) throw new U.HttpError(400, "err.phone_required");
     const notes = U.clean(input.notes || "", 2000);
     const answers = {};
     const qs = JSON.parse(service.questions || "[]");
     for (const q of qs) {
       const v = U.clean(String((input.answers || {})[q.id] ?? ""), 1000);
-      if (q.required && !v && !opts.force) throw new U.HttpError(400, `Réponse requise : ${q.label}`);
+      if (q.required && !v && !opts.force) throw new U.HttpError(400, "err.answer_required", undefined, { label: q.label });
       if (v) answers[q.id] = v;
     }
     const start = Math.floor(+input.start);
-    if (!Number.isFinite(start)) throw new U.HttpError(400, "Créneau invalide.");
+    if (!Number.isFinite(start)) throw new U.HttpError(400, "err.slot_invalid");
+    const lang = app.L.pick(input.lang), clientTz = typeof input.clientTz === "string" && input.clientTz.length <= 64 && U.validTz(input.clientTz) ? input.clientTz : null;
     const result = tx(db, () => {
-      if (!opts.force && settings.get("max_open_per_email") <= openCount(email)) throw new U.HttpError(429, "Trop de rendez-vous à venir avec cette adresse e-mail.");
+      if (!opts.force && settings.get("max_open_per_email") <= openCount(email)) throw new U.HttpError(429, "err.too_many_open");
       const hit = slots.check(service, start, { force: !!opts.force, ignoreNotice: !!opts.force, resourceId: input.resourceId ? +input.resourceId : undefined });
-      if (!hit) throw new U.HttpError(409, "Ce créneau n'est plus disponible.");
+      if (!hit) throw new U.HttpError(409, "err.slot_taken");
       const ref = newRef();
       const token = U.rand(24);
       const end = start + service.duration_min * MIN;
       const now = Date.now();
-      const r = db.prepare(`INSERT INTO bookings(ref,service_id,resource_id,start_ts,end_ts,block_start,block_end,status,name,email,phone,notes,answers,token_hash,visio_url,source,created_at,updated_at,ip)
-        VALUES(?,?,?,?,?,?,?,'confirmed',?,?,?,?,?,?,?,?,?,?,?)`).run(
+      const r = db.prepare(`INSERT INTO bookings(ref,service_id,resource_id,start_ts,end_ts,block_start,block_end,status,name,email,phone,notes,answers,token_hash,visio_url,source,created_at,updated_at,ip,lang,client_tz)
+        VALUES(?,?,?,?,?,?,?,'confirmed',?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
         ref, service.id, hit.resource_id, start, end, start - service.buffer_before * MIN, end + service.buffer_after * MIN,
-        name, email, phone, notes, JSON.stringify(answers), U.sha256(token), visioFor(service, ref), opts.source || "public", now, now, ctx && ctx.ip || null);
+        name, email, phone, notes, JSON.stringify(answers), U.sha256(token), visioFor(service, ref), opts.source || "public", now, now, ctx && ctx.ip || null, lang, clientTz);
       return { id: num(r.lastInsertRowid), token };
     });
     const booking = view(db.prepare("SELECT * FROM bookings WHERE id=?").get(result.id));
@@ -85,11 +86,11 @@ function make(app) {
 
   function cancel(ctx, id, reason = "", opts = {}) {
     const b = db.prepare("SELECT * FROM bookings WHERE id=?").get(id);
-    if (!b) throw new U.HttpError(404, "Rendez-vous introuvable.");
-    if (b.status !== "confirmed") throw new U.HttpError(409, "Ce rendez-vous n'est plus actif.");
+    if (!b) throw new U.HttpError(404, "err.booking_not_found");
+    if (b.status !== "confirmed") throw new U.HttpError(409, "err.booking_inactive");
     if (opts.byClient) {
       const limit = P.cancelLimitHours(getService.get(b.service_id), settings);
-      if (limit && b.start_ts - Date.now() < limit * 3600000) throw new U.HttpError(403, `Annulation impossible moins de ${limit} h avant le rendez-vous. Contactez-nous.`);
+      if (limit && b.start_ts - Date.now() < limit * 3600000) throw new U.HttpError(403, "err.cancel_too_late", undefined, { limit });
     }
     db.prepare("UPDATE bookings SET status='cancelled', seq=seq+1, cancelled_at=?, cancel_reason=?, updated_at=? WHERE id=?").run(Date.now(), U.clean(reason, 300), Date.now(), id);
     const v = getById(id);
@@ -102,18 +103,18 @@ function make(app) {
 
   function move(ctx, id, start, opts = {}) {
     const b = db.prepare("SELECT * FROM bookings WHERE id=?").get(id);
-    if (!b) throw new U.HttpError(404, "Rendez-vous introuvable.");
-    if (b.status !== "confirmed") throw new U.HttpError(409, "Ce rendez-vous n'est plus actif.");
+    if (!b) throw new U.HttpError(404, "err.booking_not_found");
+    if (b.status !== "confirmed") throw new U.HttpError(409, "err.booking_inactive");
     const service = getService.get(b.service_id);
     start = Math.floor(+start);
-    if (!Number.isFinite(start)) throw new U.HttpError(400, "Créneau invalide.");
+    if (!Number.isFinite(start)) throw new U.HttpError(400, "err.slot_invalid");
     if (opts.byClient) {
       const limit = P.cancelLimitHours(service, settings);
-      if (limit && b.start_ts - Date.now() < limit * 3600000) throw new U.HttpError(403, `Déplacement impossible moins de ${limit} h avant le rendez-vous.`);
+      if (limit && b.start_ts - Date.now() < limit * 3600000) throw new U.HttpError(403, "err.move_too_late", undefined, { limit });
     }
     tx(db, () => {
       const hit = slots.check(service, start, { force: !!opts.force, ignoreNotice: !!opts.force, ignoreBooking: id });
-      if (!hit) throw new U.HttpError(409, "Ce créneau n'est plus disponible.");
+      if (!hit) throw new U.HttpError(409, "err.slot_taken");
       const end = start + service.duration_min * MIN;
       db.prepare("UPDATE bookings SET seq=seq+1, start_ts=?,end_ts=?,block_start=?,block_end=?,resource_id=?,updated_at=? WHERE id=?")
         .run(start, end, start - service.buffer_before * MIN, end + service.buffer_after * MIN, hit.resource_id, Date.now(), id);
@@ -129,13 +130,13 @@ function make(app) {
 
   const STATUSES = ["confirmed", "done", "noshow", "cancelled"];
   function setStatus(ctx, id, status) {
-    if (!STATUSES.includes(status)) throw new U.HttpError(400, "Statut invalide.");
+    if (!STATUSES.includes(status)) throw new U.HttpError(400, "err.status_invalid");
     const b = db.prepare("SELECT * FROM bookings WHERE id=?").get(id);
-    if (!b) throw new U.HttpError(404, "Rendez-vous introuvable.");
+    if (!b) throw new U.HttpError(404, "err.booking_not_found");
     if (status === "cancelled") return cancel(ctx, id, "", {});
     if (status === "confirmed" && b.status !== "confirmed") {
       const service = getService.get(b.service_id);
-      if (!slots.check(service, b.start_ts, { force: true, ignoreBooking: id })) throw new U.HttpError(409, "Le créneau a été repris : impossible de rétablir ce rendez-vous.");
+      if (!slots.check(service, b.start_ts, { force: true, ignoreBooking: id })) throw new U.HttpError(409, "err.slot_retaken");
     }
     db.prepare("UPDATE bookings SET status=?, seq=seq+1, updated_at=? WHERE id=?").run(status, Date.now(), id);
     const v = getById(id);
@@ -146,12 +147,12 @@ function make(app) {
 
   function update(ctx, id, patch) {
     const b = db.prepare("SELECT * FROM bookings WHERE id=?").get(id);
-    if (!b) throw new U.HttpError(404, "Rendez-vous introuvable.");
+    if (!b) throw new U.HttpError(404, "err.booking_not_found");
     const f = {};
     if (patch.name !== undefined) f.name = U.clean(patch.name, 120);
     if (patch.phone !== undefined) f.phone = U.clean(patch.phone, 30);
     if (patch.notes !== undefined) f.notes = U.clean(patch.notes, 2000);
-    if (patch.email !== undefined) { if (!U.validEmail(patch.email)) throw new U.HttpError(400, "Adresse e-mail invalide."); f.email = patch.email.toLowerCase(); }
+    if (patch.email !== undefined) { if (!U.validEmail(patch.email)) throw new U.HttpError(400, "err.email_invalid"); f.email = patch.email.toLowerCase(); }
     const keys = Object.keys(f);
     if (keys.length) {
       db.prepare(`UPDATE bookings SET ${keys.map((k) => k + "=?").join(",")}, updated_at=? WHERE id=?`).run(...keys.map((k) => f[k]), Date.now(), id);

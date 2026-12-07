@@ -218,3 +218,7 @@ main.login .login-head{text-align:center}main.login .login-head .logo{margin:0 a
 .pw-meter{display:flex;align-items:center;gap:10px;margin-top:6px;min-height:20px}
 .pw-bars{display:flex;gap:4px;flex:0 0 120px}.pw-seg{flex:1;height:5px;border-radius:3px;background:var(--line-strong)}
 .pw-label{font-size:.84rem;font-weight:500}
+.grow{flex:1}.lang-pick{font:inherit;font-size:.82rem;padding:3px 6px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--muted);width:auto;cursor:pointer}
+.tzchk{display:inline-flex;align-items:center;gap:4px;margin-left:12px;font-weight:400;cursor:pointer}.tzchk input{width:auto}
+.time small+small{display:block;opacity:.65;font-size:.7rem}
+.mailprev{width:100%;height:560px;border:1px solid var(--line);border-radius:8px;background:#fff}.tokchips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 12px}.tokchips button{font:.78rem ui-monospace,monospace;padding:2px 8px}

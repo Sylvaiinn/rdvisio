@@ -38,16 +38,30 @@ function reader(sock) {
   return { read: () => new Promise((res, rej) => { waiters.push({ res, rej }); flush(); }), detach: () => sock.off("data", onData) };
 }
 
-const enc = (s) => /^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${Buffer.from(s).toString("base64")}?=`;
-function buildMessage({ from, to, subject, body, ics, host }) {
-  const id = `<${Date.now().toString(36)}.${Math.random().toString(36).slice(2)}@${host}>`;
-  const b = "rdv" + Math.random().toString(36).slice(2);
+const enc = (s) => (/^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${Buffer.from(s).toString("base64")}?=`);
+const oneLine = (s) => String(s).replace(/[\r\n\u2028\u2029]+/g, " ");
+/** Message MIME : texte seul, texte + HTML (multipart/alternative), avec ou sans pièce jointe iCalendar (multipart/mixed). */
+function buildMessage({ from, to, subject, body, html, ics, host, icsName }) {
+  const rnd = () => Math.random().toString(36).slice(2);
+  const id = `<${Date.now().toString(36)}.${rnd()}@${host}>`;
   const wrap = (s) => Buffer.from(s, "utf8").toString("base64").replace(/(.{76})/g, "$1\r\n");
-  const h = [`From: ${from}`, `To: ${to}`, `Subject: ${enc(subject)}`, `Date: ${new Date().toUTCString()}`, `Message-ID: ${id}`, "MIME-Version: 1.0", "Auto-Submitted: auto-generated"];
-  if (!ics) return [...h, "Content-Type: text/plain; charset=utf-8", "Content-Transfer-Encoding: base64", "", wrap(body)].join("\r\n");
+  const h = [`From: ${oneLine(from)}`, `To: ${oneLine(to)}`, `Subject: ${enc(oneLine(subject))}`, `Date: ${new Date().toUTCString()}`, `Message-ID: ${id}`, "MIME-Version: 1.0", "Auto-Submitted: auto-generated"];
+  const part = (type, content) => ["Content-Type: " + type + "; charset=utf-8", "Content-Transfer-Encoding: base64", "", wrap(content)];
+  let content; // [en-têtes de contenu, lignes du corps]
+  if (html) {
+    const ba = "alt" + rnd();
+    content = { type: `multipart/alternative; boundary="${ba}"`, lines: [`--${ba}`, ...part("text/plain", body), `--${ba}`, ...part("text/html", html), `--${ba}--`] };
+  } else content = { type: "text/plain; charset=utf-8", lines: part("text/plain", body).slice(1) , plain: true };
+  if (!ics) {
+    if (content.plain) return [...h, "Content-Type: text/plain; charset=utf-8", "Content-Transfer-Encoding: base64", "", wrap(body)].join("\r\n");
+    return [...h, `Content-Type: ${content.type}`, "", ...content.lines, ""].join("\r\n");
+  }
+  const b = "rdv" + rnd();
   const method = (/^METHOD:([A-Z-]+)\r?$/m.exec(ics) || [null, "PUBLISH"])[1];
-  return [...h, `Content-Type: multipart/mixed; boundary="${b}"`, "", `--${b}`, "Content-Type: text/plain; charset=utf-8", "Content-Transfer-Encoding: base64", "", wrap(body),
-    `--${b}`, `Content-Type: text/calendar; charset=utf-8; method=${method}; name="rendez-vous.ics"`, 'Content-Disposition: attachment; filename="rendez-vous.ics"', "Content-Transfer-Encoding: base64", "", wrap(ics), `--${b}--`, ""].join("\r\n");
+  const name = String(icsName || "rendez-vous.ics").replace(/[^\w.-]/g, "_");
+  const first = content.plain ? ["Content-Type: text/plain; charset=utf-8", "Content-Transfer-Encoding: base64", "", wrap(body)] : [`Content-Type: ${content.type}`, "", ...content.lines];
+  return [...h, `Content-Type: multipart/mixed; boundary="${b}"`, "", `--${b}`, ...first,
+    `--${b}`, `Content-Type: text/calendar; charset=utf-8; method=${method}; name="${name}"`, `Content-Disposition: attachment; filename="${name}"`, "Content-Transfer-Encoding: base64", "", wrap(ics), `--${b}--`, ""].join("\r\n");
 }
 
 async function send(c, msg) {

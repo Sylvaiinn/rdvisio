@@ -100,6 +100,13 @@ CREATE TABLE annual_closures(
   active INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL
 );
 `,
+`
+ALTER TABLE bookings ADD COLUMN lang TEXT;
+ALTER TABLE bookings ADD COLUMN client_tz TEXT;
+ALTER TABLE waitlist ADD COLUMN lang TEXT;
+ALTER TABLE services ADD COLUMN reminder_tpl TEXT;
+ALTER TABLE outbox ADD COLUMN html TEXT;
+`,
 ];
 
 function open(file) {

@@ -132,7 +132,14 @@ const EMAIL_RE = /^[^\s@<>()",;:]+@[^\s@<>()",;:]+\.[^\s@<>()",;:]{2,}$/;
 const validEmail = (e) => typeof e === "string" && e.length <= 254 && EMAIL_RE.test(e);
 const clean = (s, max = 500) => (typeof s === "string" ? s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").trim().slice(0, max) : "");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-class HttpError extends Error { constructor(status, message, extra) { super(message); this.status = status; this.extra = extra; } }
+/** `message` est soit un texte, soit une clé `err.xxx` : `e.message` porte alors la version française (appels internes, MCP), `e.key` la clé que le serveur HTTP traduit selon la langue de la requête. */
+class HttpError extends Error {
+  constructor(status, message, extra, vars) {
+    const I = require("./i18n"), key = I.isKey(message) ? message : null;
+    super(key ? I.t(I.FALLBACK, key, vars) : message);
+    this.status = status; this.extra = extra; this.vars = vars; this.key = key;
+  }
+}
 const csvCell = (v) => { let s = String(v ?? ""); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return /[",\n\r;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 
 module.exports = { b64u, rand, sha256, hmac, safeEqual, hashPassword, verifyPassword, passwordProblem, totpAt, totpVerify, newTotpSecret, b32enc, b32dec, encrypt, decrypt, localParts, tzOffsetMin, zonedToUtc, validTz, dateStr, parseDate, addDays, weekdayOf, pad, validEmail, clean, esc, HttpError, csvCell };
