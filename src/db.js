@@ -87,6 +87,9 @@ ALTER TABLE users ADD COLUMN recovery TEXT;
 `
 ALTER TABLE users ADD COLUMN manual_role INTEGER NOT NULL DEFAULT 0;
 `,
+`
+ALTER TABLE bookings ADD COLUMN anonymized_at INTEGER;
+`,
 ];
 
 function open(file) {

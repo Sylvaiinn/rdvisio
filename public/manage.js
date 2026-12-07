@@ -22,11 +22,17 @@ function render() {
         ok ? h("div", { class: "acts" }, h("a", { class: "btn", href: `/booking/${token}/ics` }, icon("download"), "Ajouter à mon agenda"),
           b.can_modify ? [h("button", { on: { click: () => { pickFrom = todayKey(); pickDay = null; showSlots(); } } }, icon("repeat"), "Déplacer"), h("button", { class: "danger", on: { click: cancel } }, icon("x"), "Annuler")] : null) : null,
         ok && !b.can_modify && b.start > Date.now() ? h("p", { class: "muted small", style: "margin-top:14px" }, `Modification impossible moins de ${b.cancel_limit_hours} h avant le ${v.appointment}. Contactez-nous directement.`) : null,
+        D.self_erase ? h("p", { class: "muted small", style: "margin-top:18px" }, h("button", { class: "link", on: { click: erase } }, "Supprimer mes données")) : null,
         h("div", { id: "mv" })))));
 }
 async function cancel() {
   if (!confirm("Confirmer l'annulation ?")) return;
   try { const r = await api("POST", `/api/public/bookings/${token}/cancel`, {}); D.booking = r.booking; render(); toast("Rendez-vous annulé."); } catch (e) { toast(e.message, true); }
+}
+async function erase() {
+  if (!confirm("Supprimer définitivement vos données personnelles (tous vos rendez-vous passés ou annulés, votre inscription à la liste d'attente et les e-mails associés) ? Cette action est irréversible et ce lien cessera de fonctionner.")) return;
+  try { await api("POST", `/api/public/bookings/${token}/erase`, { confirm: true }); mount(root, h("main", { class: "card" }, h("h1", {}, "Données supprimées"), h("p", {}, "Vos données personnelles ont été supprimées ou anonymisées."))); }
+  catch (e) { toast(e.message, true); }
 }
 async function showSlots() {
   const box = $("#mv"); mount(box, h("p", { class: "muted" }, "Recherche des créneaux…"));

@@ -91,7 +91,7 @@ function register(app, router) {
     if (!raw) throw new U.HttpError(404, "Rendez-vous introuvable.");
     return raw;
   }
-  router.get("/api/public/bookings/:token", (c) => { const raw = byToken(c); c.json(200, { booking: pubBooking(bookings.view(raw)), tz: settings.get("tz"), vocab: settings.get("vocab"), name: brandName() }); });
+  router.get("/api/public/bookings/:token", (c) => { const raw = byToken(c); c.json(200, { self_erase: !!settings.get("rgpd_self_erase"), booking: pubBooking(bookings.view(raw)), tz: settings.get("tz"), vocab: settings.get("vocab"), name: brandName() }); });
   router.get("/api/public/bookings/:token/slots", (c) => {
     const raw = byToken(c);
     const s = db.prepare("SELECT * FROM services WHERE id=?").get(raw.service_id);
@@ -107,6 +107,14 @@ function register(app, router) {
     const raw = byToken(c);
     const v = bookings.move({ actorType: "public", ip: c.ip, label: raw.email }, raw.id, (c.body || {}).start, { byClient: true, token: c.params.token });
     c.json(200, { booking: pubBooking(v) });
+  });
+  router.post("/api/public/bookings/:token/erase", (c) => {
+    const raw = byToken(c);
+    if (!settings.get("rgpd_self_erase")) throw new U.HttpError(403, "La suppression en ligne n'est pas activée. Contactez-nous directement.");
+    if (!limiter.hit("erase:ip:" + c.ip, 5, 3600000)) throw new U.HttpError(429, "Trop de demandes. Réessayez plus tard.");
+    if (!(c.body || {}).confirm) throw new U.HttpError(400, "Confirmation requise.");
+    const r = app.rgpd.erase({ actorType: "public" }, raw.email, { source: "client" });
+    c.json(200, { ok: true, mode: r.mode, bookings: r.bookings });
   });
   router.get("/booking/:token/ics", (c) => {
     const raw = byToken(c);
