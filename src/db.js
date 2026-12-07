@@ -100,6 +100,20 @@ CREATE TABLE annual_closures(
   active INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL
 );
 `,
+`
+CREATE TABLE calendars_external(
+  id INTEGER PRIMARY KEY, label TEXT NOT NULL, url_enc TEXT NOT NULL,
+  resource_id INTEGER REFERENCES resources(id) ON DELETE CASCADE,
+  active INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL,
+  last_sync INTEGER, last_attempt INTEGER, last_status TEXT, last_error TEXT, last_count INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE external_events(
+  id INTEGER PRIMARY KEY, calendar_id INTEGER NOT NULL REFERENCES calendars_external(id) ON DELETE CASCADE,
+  uid TEXT NOT NULL, start_ts INTEGER NOT NULL, end_ts INTEGER NOT NULL, transp TEXT NOT NULL DEFAULT 'OPAQUE'
+);
+CREATE INDEX external_events_time ON external_events(start_ts, end_ts);
+CREATE INDEX external_events_cal ON external_events(calendar_id);
+`,
 ];
 
 function open(file) {

@@ -8,6 +8,13 @@ function make(db, settings) {
   const qRes = db.prepare("SELECT r.* FROM resources r WHERE r.active=1 AND (EXISTS(SELECT 1 FROM service_resources sr WHERE sr.service_id=? AND sr.resource_id=r.id) OR NOT EXISTS(SELECT 1 FROM service_resources WHERE service_id=?)) ORDER BY r.position, r.id");
   const qAvail = db.prepare("SELECT weekday,start_min,end_min FROM availability WHERE resource_id=?");
   const qExc = db.prepare("SELECT resource_id,start_ts,end_ts FROM exceptions WHERE end_ts > ? AND start_ts < ?");
+  const qExt = db.prepare("SELECT c.resource_id, e.start_ts, e.end_ts FROM external_events e JOIN calendars_external c ON c.id=e.calendar_id WHERE c.active=1 AND e.transp='OPAQUE' AND e.end_ts > ? AND e.start_ts < ?");
+  /** Indisponibilités saisies + occupation externe (cache local : une erreur de synchro ne bloque jamais). */
+  function excFor(lo, hi) {
+    const exc = qExc.all(lo, hi);
+    if (!settings.get("busy_enabled")) return exc;
+    try { return exc.concat(qExt.all(lo, hi)); } catch { return exc; }
+  }
   const qBook = db.prepare("SELECT id,service_id,resource_id,start_ts,end_ts,block_start,block_end FROM bookings WHERE status='confirmed' AND block_end > ? AND block_start < ?");
 
   const resourcesFor = (service) => qRes.all(service.id, service.id);
@@ -29,7 +36,7 @@ function make(db, settings) {
     const l = U.addDays(f, days);
     const rangeEnd = U.zonedToUtc(l.y, l.m, l.d, 0, 0, tz);
     const lo = rangeStart - 864e5, hi = rangeEnd + 864e5;
-    const exc = qExc.all(lo, hi);
+    const exc = excFor(lo, hi);
     const books = qBook.all(lo, hi).filter((b) => opts.ignoreBooking !== b.id);
     const closed = closures.closedSet(f, days);
     const out = new Map();
@@ -83,13 +90,13 @@ function make(db, settings) {
       if (!hit) return null;
       if (opts.resourceId) {
         // revalide pour la ressource demandée
-        const exc = qExc.all(start - 864e5, start + 864e5), books = qBook.all(start - 864e5, start + 864e5).filter((b) => opts.ignoreBooking !== b.id);
+        const exc = excFor(start - 864e5, start + 864e5), books = qBook.all(start - 864e5, start + 864e5).filter((b) => opts.ignoreBooking !== b.id);
         const st = usage(service, opts.resourceId, start, exc, books);
         return st.free ? { resource_id: opts.resourceId, spots: st.spotsLeft } : null;
       }
       return hit;
     }
-    const exc = qExc.all(start - 864e5, start + 864e5), books = qBook.all(start - 864e5, start + 864e5).filter((b) => opts.ignoreBooking !== b.id);
+    const exc = excFor(start - 864e5, start + 864e5), books = qBook.all(start - 864e5, start + 864e5).filter((b) => opts.ignoreBooking !== b.id);
     for (const r of resources) {
       if (opts.resourceId && r.id !== opts.resourceId) continue;
       const st = usage(service, r.id, start, exc, books);
