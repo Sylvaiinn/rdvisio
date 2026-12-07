@@ -1,0 +1,107 @@
+"use strict";
+const U = require("./util");
+const smtp = require("./smtp");
+const { num } = require("./db");
+
+function make(app) {
+  const { db, settings, cfg } = app;
+  function smtpConfig() {
+    const ui = settings.raw("smtp");
+    if (ui) return { host: ui.host, port: ui.port, secure: ui.secure, user: ui.user, pass: ui.pass_enc ? U.decrypt(cfg.secret, ui.pass_enc) : "", from: ui.from, source: "ui" };
+    return cfg.smtp ? { ...cfg.smtp, source: "env" } : null;
+  }
+  const enqueue = db.prepare("INSERT INTO outbox(to_addr,subject,body,ics,kind,send_after,created_at) VALUES(?,?,?,?,?,?,?)");
+
+  const fmt = (ms, opts) => new Intl.DateTimeFormat(settings.get("locale") === "en" ? "en-GB" : "fr-FR", { timeZone: settings.get("tz"), ...opts }).format(new Date(ms));
+  const when = (ms) => fmt(ms, { weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short" });
+  const brand = () => settings.get("brand_name") || cfg.appName;
+  const vocab = () => settings.get("vocab");
+  const manageUrl = (token) => `${cfg.publicUrl}/booking/${token}`;
+  const LOC = { onsite: "Sur place", phone: "Par téléphone", visio: "En visioconférence", customer: "À votre adresse" };
+
+  function ics(b, method = "PUBLISH") {
+    const z = (ms) => new Date(ms).toISOString().replace(/[-:]/g, "").replace(/\.\d+Z/, "Z");
+    const t = (s) => String(s).replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+    const loc = b.visio_url || b.service.location_detail || LOC[b.service.location] || "";
+    const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", `PRODID:-//rdv//FR`, `METHOD:${method}`, "BEGIN:VEVENT", `UID:${b.ref}@${new URL(cfg.publicUrl).hostname}`, `DTSTAMP:${z(Date.now())}`,
+      `DTSTART:${z(b.start)}`, `DTEND:${z(b.end)}`, `SUMMARY:${t(b.service.name + " — " + brand())}`, `LOCATION:${t(loc)}`, `DESCRIPTION:${t("Référence " + b.ref)}`,
+      `STATUS:${b.status === "cancelled" ? "CANCELLED" : "CONFIRMED"}`, "END:VEVENT", "END:VCALENDAR"];
+    return lines.map((l) => { const out = []; let s = l; while (Buffer.byteLength(s) > 74) { out.push(s.slice(0, 74)); s = " " + s.slice(74); } out.push(s); return out.join("\r\n"); }).join("\r\n") + "\r\n";
+  }
+  function icsFeed(rows) {
+    const body = rows.map((b) => ics(b).split("\r\n").filter((l) => !/^(BEGIN|END):VCALENDAR|^VERSION|^PRODID|^METHOD/.test(l) && l !== "").join("\r\n")).join("\r\n");
+    return `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//rdv//FR\r\nX-WR-CALNAME:${brand()}\r\n${body}${body ? "\r\n" : ""}END:VCALENDAR\r\n`;
+  }
+
+  function queue(to, subject, body, opts = {}) {
+    if (!U.validEmail(to)) return;
+    enqueue.run(to, subject, body, opts.ics || null, opts.kind || "mail", opts.after || Date.now(), Date.now());
+  }
+  const detail = (b) => [
+    `${U.clean(b.service.name)}`, `Date : ${when(b.start)}`, `Durée : ${b.service.duration_min} min`,
+    b.visio_url ? `Visioconférence : ${b.visio_url}` : `Lieu : ${b.service.location_detail || LOC[b.service.location] || ""}`, `Référence : ${b.ref}`,
+  ].join("\n");
+
+  function bookingConfirmation(b, token) {
+    const v = vocab(), foot = settings.get("footer");
+    queue(b.email, `Confirmation de votre ${v.appointment} — ${brand()}`,
+      `Bonjour ${b.name},\n\n${settings.get("confirm_text")}\n\n${detail(b)}\n\nModifier ou annuler : ${manageUrl(token)}\n\n${brand()}${foot ? "\n" + foot : ""}\n`, { ics: ics(b), kind: "confirmation" });
+    const n = settings.get("notify_email");
+    if (n) queue(n, `Nouveau ${v.appointment} : ${b.name}`, `${b.name} <${b.email}> ${b.phone || ""}\n\n${detail(b)}\n\nNotes : ${b.notes || "—"}\n`, { kind: "notification" });
+  }
+  function bookingCancelled(b, byClient) {
+    const v = vocab();
+    queue(b.email, `${v.appointment[0].toUpperCase() + v.appointment.slice(1)} annulé — ${brand()}`, `Bonjour ${b.name},\n\nVotre ${v.appointment} du ${when(b.start)} (${b.service.name}) est annulé.${b.cancel_reason ? "\nMotif : " + b.cancel_reason : ""}\n\nRéférence : ${b.ref}\n\n${brand()}\n`, { ics: ics(b, "CANCEL"), kind: "cancellation" });
+    const n = settings.get("notify_email");
+    if (n && byClient) queue(n, `Annulation : ${b.name}`, `${b.name} a annulé son ${v.appointment} du ${when(b.start)}.\n`, { kind: "notification" });
+  }
+  function bookingMoved(b, token) {
+    const v = vocab();
+    queue(b.email, `${v.appointment[0].toUpperCase() + v.appointment.slice(1)} déplacé — ${brand()}`, `Bonjour ${b.name},\n\nVotre ${v.appointment} a été déplacé :\n\n${detail(b)}\n${token ? "\nModifier ou annuler : " + manageUrl(token) + "\n" : ""}\n${brand()}\n`, { ics: ics(b), kind: "moved" });
+  }
+  function notifyWaitlist(raw) {
+    if (!settings.get("waitlist_enabled")) return;
+    const tz = settings.get("tz");
+    const date = U.dateStr(U.localParts(raw.start_ts, tz));
+    const rows = db.prepare("SELECT w.*, s.slug, s.name sname FROM waitlist w JOIN services s ON s.id=w.service_id WHERE w.service_id=? AND w.date=? AND w.notified_at IS NULL").all(raw.service_id, date);
+    for (const w of rows) {
+      queue(w.email, `Un créneau s'est libéré — ${brand()}`, `Bonjour ${w.name},\n\nUn créneau s'est libéré le ${date} pour « ${w.sname} ». Il sera attribué au premier qui réserve :\n${cfg.publicUrl}/book/${w.slug}?date=${date}\n\n${brand()}\n`, { kind: "waitlist" });
+      db.prepare("UPDATE waitlist SET notified_at=? WHERE id=?").run(Date.now(), w.id);
+    }
+  }
+
+  function reminders() {
+    const hours = [...settings.get("reminders")].sort((x, y) => y - x);
+    const now = Date.now();
+    for (const h of hours) {
+      const rows = db.prepare("SELECT * FROM bookings b WHERE status='confirmed' AND start_ts > ? AND start_ts <= ? AND NOT EXISTS(SELECT 1 FROM reminders_sent r WHERE r.booking_id=b.id AND r.hours=?)").all(now, now + h * 3600000, h);
+      for (const raw of rows) {
+        db.prepare("INSERT OR IGNORE INTO reminders_sent(booking_id,hours) VALUES(?,?)").run(raw.id, h);
+        // réservation tardive : si un rappel plus proche est déjà dans sa fenêtre, on n'envoie que celui-là
+        if (hours.some((x) => x < h && raw.start_ts <= now + x * 3600000)) continue;
+        const b = app.bookings.view(raw);
+        queue(b.email, `Rappel : votre ${vocab().appointment} — ${brand()}`, `Bonjour ${b.name},\n\nPetit rappel de votre ${vocab().appointment} :\n\n${detail(b)}\n\nBesoin de modifier ? Utilisez le lien reçu dans votre e-mail de confirmation.\n\n${brand()}\n`, { kind: "reminder" });
+      }
+    }
+  }
+
+  async function flush() {
+    const rows = db.prepare("SELECT * FROM outbox WHERE status='pending' AND send_after <= ? ORDER BY id LIMIT 20").all(Date.now());
+    for (const m of rows) {
+      const sc = smtpConfig();
+      if (!sc) { db.prepare("UPDATE outbox SET status='skipped', last_error='SMTP non configuré' WHERE id=?").run(m.id); continue; }
+      try {
+        await smtp.send(sc, { to: m.to_addr, subject: m.subject, body: m.body, ics: m.ics });
+        db.prepare("UPDATE outbox SET status='sent', sent_at=?, attempts=attempts+1, last_error=NULL WHERE id=?").run(Date.now(), m.id);
+      } catch (e) {
+        const attempts = m.attempts + 1;
+        db.prepare("UPDATE outbox SET attempts=?, last_error=?, status=?, send_after=? WHERE id=?").run(attempts, String(e.message).slice(0, 300), attempts >= 5 ? "failed" : "pending", Date.now() + attempts * attempts * 60000, m.id);
+      }
+    }
+    return rows.length;
+  }
+  function purge() { db.prepare("DELETE FROM outbox WHERE created_at < ?").run(Date.now() - 30 * 864e5); }
+
+  return { smtpConfig, requeueSkipped: () => db.prepare("UPDATE outbox SET status='pending', last_error=NULL WHERE status='skipped' AND created_at > ?").run(Date.now() - 3 * 864e5).changes, bookingConfirmation, bookingCancelled, bookingMoved, notifyWaitlist, reminders, flush, ics, icsFeed, queue, purge, pending: () => num(db.prepare("SELECT COUNT(*) c FROM outbox WHERE status='pending'").get().c) };
+}
+module.exports = { make };

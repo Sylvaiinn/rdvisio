@@ -1,0 +1,506 @@
+"use strict";
+const crypto = require("node:crypto");
+const U = require("./util");
+const { tx, num } = require("./db");
+const { TEMPLATES } = require("./templates");
+const { SCOPES } = require("./auth");
+
+const LOCATIONS = ["onsite", "phone", "visio", "customer"];
+const VISIO = ["none", "link", "jitsi"];
+const slugify = (s) => String(s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 50) || "service";
+const hm = (s) => { const m = /^(\d{1,2}):(\d{2})$/.exec(s || ""); if (!m || +m[1] > 24 || +m[2] > 59) throw new U.HttpError(400, "Heure invalide (HH:MM)."); return +m[1] * 60 + +m[2]; };
+const toHm = (n) => `${U.pad(Math.floor(n / 60))}:${U.pad(n % 60)}`;
+const int = (v, min, max, label) => { const n = Number(v); if (!Number.isInteger(n) || n < min || n > max) throw new U.HttpError(400, `${label} invalide (${min} à ${max}).`); return n; };
+
+function register(app, router) {
+  const { cfg, db, settings, audit, auth, bookings, limiter } = app;
+  const A = (c, perm) => auth.need(c, perm);
+
+  /* ---------- session ---------- */
+  router.post("/api/admin/login", (c) => {
+    if (!auth.sameOrigin(c)) throw new U.HttpError(403, "Origine refusée.");
+    const r = auth.login(c, c.body || {});
+    c.json(200, r);
+  });
+  router.post("/api/admin/logout", (c) => { auth.resolve(c); if (c.user) { if (!auth.sameOrigin(c) || !U.safeEqual(c.headers["x-csrf-token"] || "", c.session.csrf)) throw new U.HttpError(403, "Jeton CSRF invalide."); audit.log(auth.actor(c), "auth.logout", { type: "user", id: c.user.id }); } auth.destroySession(c); c.json(200, { ok: true }); });
+  router.get("/api/admin/me", (c) => {
+    auth.resolve(c);
+    if (!c.user) throw new U.HttpError(401, "Non connecté.");
+    c.json(200, { user: auth.pubUser(c.user), csrf: c.session.csrf, app: { name: settings.get("brand_name") || cfg.appName, public_url: cfg.publicUrl, mcp: cfg.mcp, webhooks: cfg.webhooks, smtp: !!app.mail.smtpConfig(), oidc: !!cfg.oidc } });
+  });
+  router.post("/api/admin/setup", (c) => {
+    if (!auth.sameOrigin(c)) throw new U.HttpError(403, "Origine refusée.");
+    if (!limiter.hit("setup:" + c.ip, 10, 600000)) throw new U.HttpError(429, "Trop de tentatives.");
+    const b = c.body || {};
+    const email = U.clean(b.email, 254).toLowerCase(), name = U.clean(b.name, 120);
+    if (!U.validEmail(email) || name.length < 2) throw new U.HttpError(400, "Nom et e-mail valides requis.");
+    const pw = U.passwordProblem(b.password); if (pw) throw new U.HttpError(400, pw);
+    const created = tx(db, () => {
+      if (num(db.prepare("SELECT COUNT(*) c FROM users").get().c) > 0) throw new U.HttpError(409, "L'installation est déjà faite.");
+      const r = db.prepare("INSERT INTO users(email,name,role,pw_hash,created_at) VALUES(?,?,?,?,?)").run(email, name, "owner", U.hashPassword(b.password), Date.now());
+      return num(r.lastInsertRowid);
+    });
+    if (b.brand_name) settings.set("brand_name", U.clean(b.brand_name, 80));
+    audit.log({ actorType: "user", actorId: created, label: email, ip: c.ip }, "user.created", { type: "user", id: created }, { role: "owner", via: "setup" });
+    const u = auth.userById.get(created);
+    const csrf = auth.createSession(c, u);
+    c.json(201, { user: auth.pubUser(u), csrf });
+  });
+  router.get("/auth/login", (c) => auth.oidcStart(c));
+  router.get("/auth/callback", (c) => auth.oidcCallback(c));
+
+  router.post("/api/admin/me/password", (c) => {
+    A(c, null); if (!c.user) throw new U.HttpError(403, "Réservé à la session web.");
+    const { current, password } = c.body || {};
+    if (!c.user.pw_hash || !U.verifyPassword(String(current || ""), c.user.pw_hash)) throw new U.HttpError(403, "Mot de passe actuel incorrect.");
+    const pw = U.passwordProblem(password); if (pw) throw new U.HttpError(400, pw);
+    db.prepare("UPDATE users SET pw_hash=? WHERE id=?").run(U.hashPassword(password), c.user.id);
+    db.prepare("DELETE FROM sessions WHERE user_id=? AND id_hash<>?").run(c.user.id, c.session.id_hash);
+    audit.log(auth.actor(c), "user.password_changed", { type: "user", id: c.user.id });
+    c.json(200, { ok: true });
+  });
+  router.post("/api/admin/me/totp/start", (c) => {
+    A(c, null); if (!c.user) throw new U.HttpError(403, "Réservé à la session web.");
+    if (c.user.totp_enabled) throw new U.HttpError(409, "Déjà activé.");
+    const secret = U.newTotpSecret();
+    db.prepare("UPDATE users SET totp_secret=? WHERE id=?").run(U.encrypt(cfg.secret, secret), c.user.id);
+    const issuer = encodeURIComponent(settings.get("brand_name") || cfg.appName);
+    c.json(200, { secret, uri: `otpauth://totp/${issuer}:${encodeURIComponent(c.user.email)}?secret=${secret}&issuer=${issuer}&digits=6&period=30` });
+  });
+  router.post("/api/admin/me/totp/enable", (c) => {
+    A(c, null); if (!c.user) throw new U.HttpError(403, "Réservé à la session web.");
+    if (!c.user.totp_secret) throw new U.HttpError(400, "Lancez d'abord l'activation.");
+    if (!U.totpVerify(U.decrypt(cfg.secret, c.user.totp_secret), (c.body || {}).code)) throw new U.HttpError(400, "Code incorrect.");
+    const codes = auth.newRecoveryCodes(c.user.id);
+    db.prepare("UPDATE users SET totp_enabled=1 WHERE id=?").run(c.user.id);
+    audit.log(auth.actor(c), "user.totp_enabled", { type: "user", id: c.user.id });
+    c.json(200, { ok: true, recovery_codes: codes });
+  });
+  router.post("/api/admin/me/totp/recovery", (c) => {
+    A(c, null); if (!c.user) throw new U.HttpError(403, "Réservé à la session web.");
+    if (!c.user.totp_enabled) throw new U.HttpError(409, "La double authentification n'est pas active.");
+    if (!c.user.pw_hash || !U.verifyPassword(String((c.body || {}).password || ""), c.user.pw_hash)) throw new U.HttpError(403, "Mot de passe incorrect.");
+    audit.log(auth.actor(c), "user.recovery_regenerated", { type: "user", id: c.user.id });
+    c.json(200, { recovery_codes: auth.newRecoveryCodes(c.user.id) });
+  });
+  router.post("/api/admin/me/totp/disable", (c) => {
+    A(c, null); if (!c.user) throw new U.HttpError(403, "Réservé à la session web.");
+    if (!c.user.pw_hash || !U.verifyPassword(String((c.body || {}).password || ""), c.user.pw_hash)) throw new U.HttpError(403, "Mot de passe incorrect.");
+    db.prepare("UPDATE users SET totp_enabled=0, totp_secret=NULL, recovery=NULL WHERE id=?").run(c.user.id);
+    audit.log(auth.actor(c), "user.totp_disabled", { type: "user", id: c.user.id });
+    c.json(200, { ok: true });
+  });
+
+  /* ---------- tableau de bord ---------- */
+  router.get("/api/admin/dashboard", (c) => {
+    A(c, "bookings:read");
+    const tz = settings.get("tz"), now = Date.now();
+    const p = U.localParts(now, tz);
+    const dayStart = U.zonedToUtc(p.y, p.m, p.d, 0, 0, tz);
+    const monthAgo = now - 30 * 864e5;
+    c.json(200, {
+      today: bookings.list({ from: dayStart, to: dayStart + 864e5, status: "confirmed" }),
+      upcoming: bookings.list({ from: now, status: "confirmed", limit: 8 }),
+      stats30: bookings.stats(monthAgo, now),
+      statsNext30: bookings.stats(now, now + 30 * 864e5),
+      outbox_pending: app.mail.pending(), tz,
+    });
+  });
+  router.get("/api/admin/stats", (c) => { A(c, "bookings:read"); c.json(200, bookings.stats(+c.query.from || Date.now() - 30 * 864e5, +c.query.to || Date.now())); });
+
+  /* ---------- rendez-vous ---------- */
+  router.get("/api/admin/bookings", (c) => { A(c, "bookings:read"); c.json(200, { items: bookings.list(c.query, auth.allowedServices(c)) }); });
+  router.get("/api/admin/bookings/export", (c) => {
+    A(c, "bookings:read");
+    const rows = bookings.list({ ...c.query, limit: 1000 }, auth.allowedServices(c));
+    const head = ["ref", "statut", "debut", "fin", "service", "nom", "email", "telephone", "notes"];
+    const csv = [head.join(",")].concat(rows.map((b) => [b.ref, b.status, new Date(b.start).toISOString(), new Date(b.end).toISOString(), b.service.name, b.name, b.email, b.phone, b.notes].map(U.csvCell).join(","))).join("\n");
+    c.text(200, "\ufeff" + csv, "text/csv; charset=utf-8", { "content-disposition": 'attachment; filename="rendez-vous.csv"' });
+  });
+  const ownBooking = (c, id) => {
+    const b = bookings.getById(+id);
+    const allowed = auth.allowedServices(c);
+    if (!b || (allowed && !allowed.includes(b.service.id))) throw new U.HttpError(404, "Rendez-vous introuvable.");
+    return b;
+  };
+  router.get("/api/admin/bookings/:id", (c) => { A(c, "bookings:read"); c.json(200, ownBooking(c, c.params.id)); });
+  router.post("/api/admin/bookings", (c) => {
+    const ctx = A(c, "bookings:write"); const b = c.body || {};
+    const allowed = auth.allowedServices(c);
+    if (allowed && !allowed.includes(+b.serviceId)) throw new U.HttpError(404, "Service introuvable.");
+    const r = bookings.create(ctx, b, { source: c.token ? "api" : "admin", force: !!b.force, notify: b.notify !== false });
+    c.json(201, { booking: r.booking, manage_url: `${cfg.publicUrl}/booking/${r.token}` });
+  });
+  router.patch("/api/admin/bookings/:id", (c) => {
+    const ctx = A(c, "bookings:write"); const b = ownBooking(c, c.params.id); const body = c.body || {};
+    let v = b;
+    if (body.start !== undefined && +body.start !== b.start) v = bookings.move(ctx, b.id, body.start, { force: !!body.force, notify: body.notify !== false });
+    if (["name", "email", "phone", "notes"].some((k) => body[k] !== undefined)) v = bookings.update(ctx, b.id, body);
+    if (body.status !== undefined && body.status !== v.status) v = bookings.setStatus(ctx, b.id, body.status);
+    c.json(200, v);
+  });
+  router.post("/api/admin/bookings/:id/cancel", (c) => {
+    const ctx = A(c, "bookings:write"); const b = ownBooking(c, c.params.id);
+    c.json(200, bookings.cancel(ctx, b.id, (c.body || {}).reason || "", { notify: (c.body || {}).notify !== false }));
+  });
+
+  /* ---------- services ---------- */
+  const svcRow = (s) => ({ ...s, active: !!s.active, require_phone: !!s.require_phone, questions: JSON.parse(s.questions || "[]"), resource_ids: db.prepare("SELECT resource_id FROM service_resources WHERE service_id=?").all(s.id).map((r) => r.resource_id) });
+  function svcData(b, cur = {}) {
+    const o = {};
+    const set = (k, v) => { o[k] = v; };
+    if (b.name !== undefined || !cur.id) { const n = U.clean(b.name, 100); if (n.length < 2) throw new U.HttpError(400, "Nom du service requis."); set("name", n); }
+    if (b.description !== undefined) set("description", U.clean(b.description, 1000));
+    if (b.duration_min !== undefined || !cur.id) set("duration_min", int(b.duration_min, 5, 720, "Durée"));
+    if (b.buffer_before !== undefined) set("buffer_before", int(b.buffer_before, 0, 240, "Marge avant"));
+    if (b.buffer_after !== undefined) set("buffer_after", int(b.buffer_after, 0, 240, "Marge après"));
+    if (b.price_cents !== undefined) set("price_cents", int(b.price_cents, 0, 10000000, "Prix"));
+    if (b.currency !== undefined) { if (!/^[A-Z]{3}$/.test(b.currency)) throw new U.HttpError(400, "Devise invalide."); set("currency", b.currency); }
+    if (b.location !== undefined) { if (!LOCATIONS.includes(b.location)) throw new U.HttpError(400, "Lieu invalide."); set("location", b.location); }
+    if (b.location_detail !== undefined) set("location_detail", U.clean(b.location_detail, 200));
+    if (b.visio_mode !== undefined) { if (!VISIO.includes(b.visio_mode)) throw new U.HttpError(400, "Mode visio invalide."); set("visio_mode", b.visio_mode); }
+    if (b.visio_url !== undefined) { if (b.visio_url && !/^https:\/\/[^\s"'<>]+$/.test(b.visio_url)) throw new U.HttpError(400, "Lien de visio : https requis."); set("visio_url", b.visio_url); }
+    if (b.capacity !== undefined) set("capacity", int(b.capacity, 1, 500, "Capacité"));
+    if (b.min_notice_min !== undefined) set("min_notice_min", int(b.min_notice_min, 0, 43200, "Délai minimal"));
+    if (b.max_days_ahead !== undefined) set("max_days_ahead", int(b.max_days_ahead, 1, 730, "Horizon"));
+    if (b.step_min !== undefined) set("step_min", int(b.step_min, 0, 720, "Pas"));
+    if (b.active !== undefined) set("active", b.active ? 1 : 0);
+    if (b.position !== undefined) set("position", int(b.position, 0, 10000, "Position"));
+    if (b.require_phone !== undefined) set("require_phone", b.require_phone ? 1 : 0);
+    if (b.color !== undefined) { if (!/^#[0-9a-fA-F]{6}$/.test(b.color)) throw new U.HttpError(400, "Couleur invalide."); set("color", b.color); }
+    if (b.questions !== undefined) {
+      if (!Array.isArray(b.questions) || b.questions.length > 10) throw new U.HttpError(400, "10 questions au plus.");
+      set("questions", JSON.stringify(b.questions.map((q, i) => {
+        const type = ["text", "textarea", "select"].includes(q.type) ? q.type : "text";
+        const label = U.clean(q.label, 150); if (!label) throw new U.HttpError(400, "Libellé de question requis.");
+        return { id: /^[a-z0-9_]{1,30}$/.test(q.id || "") ? q.id : "q" + (i + 1), label, type, required: !!q.required, ...(type === "select" ? { options: (q.options || []).map((x) => U.clean(String(x), 80)).filter(Boolean).slice(0, 20) } : {}) };
+      })));
+    }
+    return o;
+  }
+  function setServiceResources(id, ids) {
+    if (ids === undefined) return;
+    if (!Array.isArray(ids)) throw new U.HttpError(400, "resource_ids : tableau attendu.");
+    db.prepare("DELETE FROM service_resources WHERE service_id=?").run(id);
+    for (const r of ids) if (db.prepare("SELECT 1 FROM resources WHERE id=?").get(+r)) db.prepare("INSERT OR IGNORE INTO service_resources VALUES(?,?)").run(id, +r);
+  }
+  function uniqueSlug(name) {
+    let base = slugify(name), s = base, i = 2;
+    while (db.prepare("SELECT 1 FROM services WHERE slug=?").get(s)) s = `${base}-${i++}`;
+    return s;
+  }
+  function insertService(d, resourceIds) {
+    const data = { slug: uniqueSlug(d.name), position: num(db.prepare("SELECT COALESCE(MAX(position),0)+1 p FROM services").get().p), ...d };
+    const keys = Object.keys(data);
+    const r = db.prepare(`INSERT INTO services(${keys.join(",")}) VALUES(${keys.map(() => "?").join(",")})`).run(...keys.map((k) => data[k]));
+    const id = num(r.lastInsertRowid);
+    setServiceResources(id, resourceIds);
+    return id;
+  }
+  router.get("/api/admin/services", (c) => { A(c, "config:read"); c.json(200, { items: db.prepare("SELECT * FROM services ORDER BY position,id").all().map(svcRow) }); });
+  router.post("/api/admin/services", (c) => {
+    const ctx = A(c, "config:write");
+    const id = tx(db, () => insertService(svcData(c.body || {}), (c.body || {}).resource_ids));
+    audit.log(ctx, "service.created", { type: "service", id }, { name: c.body.name });
+    c.json(201, svcRow(db.prepare("SELECT * FROM services WHERE id=?").get(id)));
+  });
+  router.patch("/api/admin/services/:id", (c) => {
+    const ctx = A(c, "config:write");
+    const cur = db.prepare("SELECT * FROM services WHERE id=?").get(+c.params.id);
+    if (!cur) throw new U.HttpError(404, "Service introuvable.");
+    const d = svcData(c.body || {}, cur), keys = Object.keys(d);
+    tx(db, () => {
+      if (keys.length) db.prepare(`UPDATE services SET ${keys.map((k) => k + "=?").join(",")} WHERE id=?`).run(...keys.map((k) => d[k]), cur.id);
+      setServiceResources(cur.id, (c.body || {}).resource_ids);
+    });
+    audit.log(ctx, "service.updated", { type: "service", id: cur.id }, { fields: keys });
+    c.json(200, svcRow(db.prepare("SELECT * FROM services WHERE id=?").get(cur.id)));
+  });
+  router.delete("/api/admin/services/:id", (c) => {
+    const ctx = A(c, "config:write");
+    const cur = db.prepare("SELECT * FROM services WHERE id=?").get(+c.params.id);
+    if (!cur) throw new U.HttpError(404, "Service introuvable.");
+    if (num(db.prepare("SELECT COUNT(*) c FROM bookings WHERE service_id=?").get(cur.id).c) > 0) {
+      db.prepare("UPDATE services SET active=0 WHERE id=?").run(cur.id);
+      audit.log(ctx, "service.archived", { type: "service", id: cur.id });
+      return c.json(200, { archived: true });
+    }
+    db.prepare("DELETE FROM services WHERE id=?").run(cur.id);
+    audit.log(ctx, "service.deleted", { type: "service", id: cur.id }, { name: cur.name });
+    c.json(200, { deleted: true });
+  });
+
+  /* ---------- ressources, horaires, exceptions ---------- */
+  const resRow = (r) => ({ ...r, active: !!r.active, availability: db.prepare("SELECT weekday,start_min,end_min FROM availability WHERE resource_id=? ORDER BY weekday,start_min").all(r.id).map((a) => ({ weekday: a.weekday, start: toHm(a.start_min), end: toHm(a.end_min) })) });
+  router.get("/api/admin/resources", (c) => { A(c, "config:read"); c.json(200, { items: db.prepare("SELECT * FROM resources ORDER BY position,id").all().map(resRow) }); });
+  const resData = (b, creating) => {
+    const o = {};
+    if (b.name !== undefined || creating) { const n = U.clean(b.name, 80); if (n.length < 1) throw new U.HttpError(400, "Nom requis."); o.name = n; }
+    if (b.kind !== undefined) { if (!["person", "room", "equipment"].includes(b.kind)) throw new U.HttpError(400, "Type invalide."); o.kind = b.kind; }
+    if (b.color !== undefined) { if (!/^#[0-9a-fA-F]{6}$/.test(b.color)) throw new U.HttpError(400, "Couleur invalide."); o.color = b.color; }
+    if (b.active !== undefined) o.active = b.active ? 1 : 0;
+    if (b.position !== undefined) o.position = int(b.position, 0, 10000, "Position");
+    return o;
+  };
+  const setAvail = (id, list) => {
+    if (!Array.isArray(list) || list.length > 100) throw new U.HttpError(400, "Horaires invalides.");
+    tx(db, () => {
+      db.prepare("DELETE FROM availability WHERE resource_id=?").run(id);
+      for (const a of list) {
+        const wd = int(a.weekday, 0, 6, "Jour"), s = hm(a.start), e = hm(a.end);
+        if (e <= s || e > 1440) throw new U.HttpError(400, "Plage horaire invalide.");
+        db.prepare("INSERT INTO availability(resource_id,weekday,start_min,end_min) VALUES(?,?,?,?)").run(id, wd, s, e);
+      }
+    });
+  };
+  router.post("/api/admin/resources", (c) => {
+    const ctx = A(c, "config:write"); const d = resData(c.body || {}, true);
+    const r = db.prepare("INSERT INTO resources(name,kind,color,active,position) VALUES(?,?,?,?,?)").run(d.name, d.kind || "person", d.color || "#0f6b5b", d.active ?? 1, d.position ?? num(db.prepare("SELECT COALESCE(MAX(position),0)+1 p FROM resources").get().p));
+    const id = num(r.lastInsertRowid);
+    if (c.body.availability) setAvail(id, c.body.availability);
+    audit.log(ctx, "resource.created", { type: "resource", id }, { name: d.name });
+    c.json(201, resRow(db.prepare("SELECT * FROM resources WHERE id=?").get(id)));
+  });
+  router.patch("/api/admin/resources/:id", (c) => {
+    const ctx = A(c, "config:write");
+    const cur = db.prepare("SELECT * FROM resources WHERE id=?").get(+c.params.id); if (!cur) throw new U.HttpError(404, "Ressource introuvable.");
+    const d = resData(c.body || {}, false), keys = Object.keys(d);
+    if (keys.length) db.prepare(`UPDATE resources SET ${keys.map((k) => k + "=?").join(",")} WHERE id=?`).run(...keys.map((k) => d[k]), cur.id);
+    if (c.body.availability !== undefined) setAvail(cur.id, c.body.availability);
+    audit.log(ctx, "resource.updated", { type: "resource", id: cur.id }, { fields: keys.concat(c.body.availability !== undefined ? ["availability"] : []) });
+    c.json(200, resRow(db.prepare("SELECT * FROM resources WHERE id=?").get(cur.id)));
+  });
+  router.delete("/api/admin/resources/:id", (c) => {
+    const ctx = A(c, "config:write");
+    const cur = db.prepare("SELECT * FROM resources WHERE id=?").get(+c.params.id); if (!cur) throw new U.HttpError(404, "Ressource introuvable.");
+    if (num(db.prepare("SELECT COUNT(*) c FROM resources WHERE active=1").get().c) <= 1 && cur.active) throw new U.HttpError(409, "Gardez au moins une ressource active.");
+    if (num(db.prepare("SELECT COUNT(*) c FROM bookings WHERE resource_id=? AND status='confirmed' AND start_ts>?").get(cur.id, Date.now()).c)) throw new U.HttpError(409, "Des rendez-vous à venir utilisent cette ressource.");
+    db.prepare("DELETE FROM resources WHERE id=?").run(cur.id);
+    audit.log(ctx, "resource.deleted", { type: "resource", id: cur.id }, { name: cur.name });
+    c.json(200, { deleted: true });
+  });
+  router.get("/api/admin/exceptions", (c) => { A(c, "config:read"); c.json(200, { items: db.prepare("SELECT * FROM exceptions WHERE end_ts > ? ORDER BY start_ts").all(Date.now() - 864e5) }); });
+  router.post("/api/admin/exceptions", (c) => {
+    const ctx = A(c, "bookings:write"); const b = c.body || {};
+    const s = Math.floor(+b.start), e = Math.floor(+b.end);
+    if (!Number.isFinite(s) || !Number.isFinite(e) || e <= s) throw new U.HttpError(400, "Période invalide.");
+    const rid = b.resource_id ? +b.resource_id : null;
+    const r = db.prepare("INSERT INTO exceptions(resource_id,start_ts,end_ts,reason) VALUES(?,?,?,?)").run(rid, s, e, U.clean(b.reason || "", 200));
+    const clash = num(db.prepare("SELECT COUNT(*) c FROM bookings WHERE status='confirmed' AND start_ts < ? AND end_ts > ? AND (? IS NULL OR resource_id=?)").get(e, s, rid, rid).c);
+    audit.log(ctx, "exception.created", { type: "exception", id: num(r.lastInsertRowid) }, { start: s, end: e, resource: rid });
+    c.json(201, { id: num(r.lastInsertRowid), conflicts: clash });
+  });
+  router.delete("/api/admin/exceptions/:id", (c) => {
+    const ctx = A(c, "bookings:write");
+    db.prepare("DELETE FROM exceptions WHERE id=?").run(+c.params.id);
+    audit.log(ctx, "exception.deleted", { type: "exception", id: c.params.id });
+    c.json(200, { deleted: true });
+  });
+  router.get("/api/admin/slots", (c) => {
+    A(c, "bookings:read");
+    const s = db.prepare("SELECT * FROM services WHERE id=?").get(+c.query.serviceId); if (!s) throw new U.HttpError(404, "Service introuvable.");
+    const list = app.slots.getSlots(s, c.query.from || U.dateStr(U.localParts(Date.now(), settings.get("tz"))), +c.query.days || 7, { ignoreNotice: c.query.ignoreNotice === "1" });
+    c.json(200, { slots: list });
+  });
+
+  /* ---------- réglages et modèles ---------- */
+  const envInfo = () => ({ public_url: cfg.publicUrl, smtp: (app.mail.smtpConfig() || {}).source || null, oidc: cfg.oidc ? cfg.oidc.label : null, mcp: cfg.mcp, webhooks: cfg.webhooks, siem: !!cfg.siem, audit_stdout: cfg.auditStdout, backup_auto: cfg.backupAuto, backup_encrypted: !!cfg.backupKey, retention: { audit_days: cfg.auditRetentionDays, ip_days: cfg.ipRetentionDays } });
+  router.get("/api/admin/settings", (c) => {
+    A(c, "config:read");
+    const s = settings.all(); const feed = s.ical_token ? `${cfg.publicUrl}/ical/${s.ical_token}.ics` : null; delete s.ical_token;
+    c.json(200, { settings: s, ical_url: c.user && ["owner", "admin"].includes(c.user.role) ? feed : null, env: envInfo() });
+  });
+  router.put("/api/admin/settings", (c) => {
+    const ctx = A(c, "config:write");
+    const b = c.body || {}; const keys = Object.keys(b);
+    for (const k of keys) { if (k === "ical_token") throw new U.HttpError(400, "Réglage inconnu."); }
+    tx(db, () => { for (const k of keys) settings.set(k, b[k]); });
+    audit.log(ctx, "settings.updated", { type: "settings" }, { keys });
+    c.json(200, { settings: settings.all() });
+  });
+  router.post("/api/admin/settings/ical", (c) => {
+    const ctx = A(c, "config:write"); if (c.token) throw new U.HttpError(403, "Réservé à la session web.");
+    settings.set("ical_token", U.rand(24));
+    audit.log(ctx, "settings.ical_regenerated", { type: "settings" });
+    c.json(200, { ical_url: `${cfg.publicUrl}/ical/${settings.get("ical_token")}.ics` });
+  });
+  router.get("/api/admin/templates", (c) => { A(c, "config:read"); c.json(200, { items: TEMPLATES.map((t) => ({ id: t.id, name: t.name, description: t.description, services: t.services.map((s) => s.name) })) }); });
+  router.post("/api/admin/templates/:id/apply", (c) => {
+    const ctx = A(c, "config:write");
+    const t = TEMPLATES.find((x) => x.id === c.params.id); if (!t) throw new U.HttpError(404, "Modèle introuvable.");
+    const created = tx(db, () => {
+      let resIds = [];
+      for (const r of t.resources || []) {
+        const rr = db.prepare("INSERT INTO resources(name,kind,position) VALUES(?,?,?)").run(r.name, r.kind || "room", 0);
+        resIds.push(num(rr.lastInsertRowid));
+      }
+      if (!resIds.length) {
+        const ex = db.prepare("SELECT id FROM resources WHERE active=1 ORDER BY position,id").all();
+        if (ex.length) resIds = ex.map((x) => x.id);
+        else resIds = [num(db.prepare("INSERT INTO resources(name,kind) VALUES('Agenda principal','person')").run().lastInsertRowid)];
+      }
+      for (const rid of resIds) {
+        if (db.prepare("SELECT COUNT(*) c FROM availability WHERE resource_id=?").get(rid).c > 0 && !(t.resources || []).length) continue;
+        for (const h of t.hours) for (const d of h.days) db.prepare("INSERT INTO availability(resource_id,weekday,start_min,end_min) VALUES(?,?,?,?)").run(rid, d, hm(h.start), hm(h.end));
+      }
+      const ids = [];
+      for (const s of t.services) {
+        const d = svcData({ questions: [], ...s });
+        ids.push(insertService(d, (t.resources || []).length ? resIds : []));
+      }
+      for (const [k, v] of Object.entries({ vocab: t.vocab })) settings.set(k, v);
+      return ids;
+    });
+    audit.log(ctx, "template.applied", { type: "template", id: t.id }, { services: created.length });
+    c.json(200, { created: created.length });
+  });
+
+  /* ---------- utilisateurs ---------- */
+  const isOwner = (c) => c.user && c.user.role === "owner";
+  router.get("/api/admin/users", (c) => { A(c, "users:manage"); c.json(200, { items: db.prepare("SELECT * FROM users ORDER BY id").all().map(auth.pubUser) }); });
+  router.post("/api/admin/users", (c) => {
+    const ctx = A(c, "users:manage"); const b = c.body || {};
+    const email = U.clean(b.email, 254).toLowerCase(), name = U.clean(b.name, 120), role = b.role || "staff";
+    if (!U.validEmail(email) || name.length < 2) throw new U.HttpError(400, "Nom et e-mail valides requis.");
+    if (!["owner", "admin", "staff"].includes(role)) throw new U.HttpError(400, "Rôle invalide.");
+    if (role === "owner" && !isOwner(c)) throw new U.HttpError(403, "Seul un propriétaire peut créer un propriétaire.");
+    const pw = U.passwordProblem(b.password); if (pw) throw new U.HttpError(400, pw);
+    if (db.prepare("SELECT 1 FROM users WHERE email=?").get(email)) throw new U.HttpError(409, "Cette adresse existe déjà.");
+    const r = db.prepare("INSERT INTO users(email,name,role,pw_hash,created_at) VALUES(?,?,?,?,?)").run(email, name, role, U.hashPassword(b.password), Date.now());
+    audit.log(ctx, "user.created", { type: "user", id: num(r.lastInsertRowid) }, { role });
+    c.json(201, auth.pubUser(auth.userById.get(num(r.lastInsertRowid))));
+  });
+  router.patch("/api/admin/users/:id", (c) => {
+    const ctx = A(c, "users:manage"); const b = c.body || {};
+    const u = auth.userById.get(+c.params.id); if (!u) throw new U.HttpError(404, "Utilisateur introuvable.");
+    if (u.role === "owner" && !isOwner(c)) throw new U.HttpError(403, "Seul un propriétaire peut modifier un propriétaire.");
+    const f = {};
+    if (b.name !== undefined) f.name = U.clean(b.name, 120);
+    if (b.role !== undefined) {
+      if (!["owner", "admin", "staff"].includes(b.role)) throw new U.HttpError(400, "Rôle invalide.");
+      if ((b.role === "owner") && !isOwner(c)) throw new U.HttpError(403, "Seul un propriétaire peut nommer un propriétaire.");
+      f.role = b.role;
+    }
+    if (b.active !== undefined) f.active = b.active ? 1 : 0;
+    const owners = num(db.prepare("SELECT COUNT(*) c FROM users WHERE role='owner' AND active=1").get().c);
+    if (u.role === "owner" && owners <= 1 && ((f.role && f.role !== "owner") || f.active === 0)) throw new U.HttpError(409, "Il doit rester au moins un propriétaire actif.");
+    if (b.password) { const pw = U.passwordProblem(b.password); if (pw) throw new U.HttpError(400, pw); f.pw_hash = U.hashPassword(b.password); }
+    if (b.reset_totp) { f.totp_enabled = 0; f.totp_secret = null; f.recovery = null; }
+    const keys = Object.keys(f);
+    if (keys.length) db.prepare(`UPDATE users SET ${keys.map((k) => k + "=?").join(",")} WHERE id=?`).run(...keys.map((k) => f[k]), u.id);
+    if (f.active === 0 || f.pw_hash || f.role) db.prepare("DELETE FROM sessions WHERE user_id=?").run(u.id);
+    audit.log(ctx, "user.updated", { type: "user", id: u.id }, { fields: keys.filter((k) => k !== "pw_hash").concat(f.pw_hash ? ["password"] : []) });
+    c.json(200, auth.pubUser(auth.userById.get(u.id)));
+  });
+  router.delete("/api/admin/users/:id", (c) => {
+    const ctx = A(c, "users:manage");
+    const u = auth.userById.get(+c.params.id); if (!u) throw new U.HttpError(404, "Utilisateur introuvable.");
+    if (c.user && u.id === c.user.id) throw new U.HttpError(409, "Vous ne pouvez pas supprimer votre propre compte.");
+    if (u.role === "owner" && !isOwner(c)) throw new U.HttpError(403, "Seul un propriétaire peut supprimer un propriétaire.");
+    if (u.role === "owner" && num(db.prepare("SELECT COUNT(*) c FROM users WHERE role='owner' AND active=1").get().c) <= 1) throw new U.HttpError(409, "Il doit rester au moins un propriétaire actif.");
+    db.prepare("DELETE FROM users WHERE id=?").run(u.id);
+    audit.log(ctx, "user.deleted", { type: "user", id: u.id }, { email: u.email });
+    c.json(200, { deleted: true });
+  });
+
+  /* ---------- jetons d'API ---------- */
+  router.get("/api/admin/tokens", (c) => {
+    A(c, "tokens:manage");
+    c.json(200, { items: db.prepare("SELECT id,name,prefix,scopes,service_ids,expires_at,last_used,created_at,revoked FROM api_tokens ORDER BY id DESC").all().map((t) => ({ ...t, scopes: t.scopes.split(","), service_ids: t.service_ids ? JSON.parse(t.service_ids) : null, revoked: !!t.revoked })) });
+  });
+  router.post("/api/admin/tokens", (c) => {
+    const ctx = A(c, "tokens:manage"); const b = c.body || {};
+    const name = U.clean(b.name, 80); if (name.length < 2) throw new U.HttpError(400, "Nom requis.");
+    const scopes = [].concat(b.scopes || []).filter((s) => SCOPES.includes(s)); if (!scopes.length) throw new U.HttpError(400, "Au moins une portée (read, write, admin).");
+    if (scopes.includes("admin") && !["owner", "admin"].includes(c.user.role)) throw new U.HttpError(403, "Portée admin réservée aux administrateurs.");
+    let sids = null;
+    if (Array.isArray(b.service_ids) && b.service_ids.length) { sids = b.service_ids.map(Number).filter((n) => db.prepare("SELECT 1 FROM services WHERE id=?").get(n)); if (!sids.length) throw new U.HttpError(400, "Services inconnus."); }
+    if (sids && scopes.includes("admin")) throw new U.HttpError(400, "Un jeton limité à des services ne peut pas porter la portée admin.");
+    const days = b.expires_days ? int(b.expires_days, 1, 3650, "Expiration") : null;
+    const tok = "rdv_" + U.rand(32);
+    const r = db.prepare("INSERT INTO api_tokens(name,prefix,hash,scopes,service_ids,expires_at,created_by,created_at) VALUES(?,?,?,?,?,?,?,?)").run(name, tok.slice(0, 8), U.sha256(tok), scopes.join(","), sids ? JSON.stringify(sids) : null, days ? Date.now() + days * 864e5 : null, c.user.id, Date.now());
+    audit.log(ctx, "token.created", { type: "token", id: num(r.lastInsertRowid) }, { name, scopes, services: sids });
+    c.json(201, { id: num(r.lastInsertRowid), token: tok, note: "Ce jeton ne sera plus jamais affiché." });
+  });
+  router.delete("/api/admin/tokens/:id", (c) => {
+    const ctx = A(c, "tokens:manage");
+    db.prepare("UPDATE api_tokens SET revoked=1 WHERE id=?").run(+c.params.id);
+    audit.log(ctx, "token.revoked", { type: "token", id: c.params.id });
+    c.json(200, { revoked: true });
+  });
+
+  /* ---------- webhooks ---------- */
+  router.get("/api/admin/webhooks", (c) => {
+    A(c, "config:write");
+    c.json(200, { enabled: cfg.webhooks, items: db.prepare("SELECT id,url,events,active,failures,created_at FROM webhooks ORDER BY id").all().map((w) => ({ ...w, active: !!w.active })), events: ["booking.created", "booking.cancelled", "booking.moved", "booking.status", "ping"] });
+  });
+  router.post("/api/admin/webhooks", (c) => {
+    const ctx = A(c, "config:write"); const b = c.body || {};
+    if (!cfg.webhooks) throw new U.HttpError(409, "Webhooks désactivés sur cette instance (WEBHOOKS_ENABLED=true).");
+    if (!/^https?:\/\/[^\s"'<>]+$/.test(b.url || "")) throw new U.HttpError(400, "URL invalide.");
+    const secret = "whsec_" + U.rand(24);
+    const ev = b.events && b.events !== "*" ? [].concat(b.events).join(",") : "*";
+    const r = db.prepare("INSERT INTO webhooks(url,secret,events,created_at) VALUES(?,?,?,?)").run(b.url, secret, ev, Date.now());
+    audit.log(ctx, "webhook.created", { type: "webhook", id: num(r.lastInsertRowid) }, { url: new URL(b.url).origin });
+    c.json(201, { id: num(r.lastInsertRowid), secret, note: "Secret affiché une seule fois. Signature : en-tête x-rdv-signature = sha256=HMAC(secret, timestamp + '.' + corps)." });
+  });
+  router.patch("/api/admin/webhooks/:id", (c) => {
+    const ctx = A(c, "config:write");
+    if ((c.body || {}).active !== undefined) db.prepare("UPDATE webhooks SET active=?, failures=0 WHERE id=?").run(c.body.active ? 1 : 0, +c.params.id);
+    audit.log(ctx, "webhook.updated", { type: "webhook", id: c.params.id }); c.json(200, { ok: true });
+  });
+  router.delete("/api/admin/webhooks/:id", (c) => { const ctx = A(c, "config:write"); db.prepare("DELETE FROM webhooks WHERE id=?").run(+c.params.id); audit.log(ctx, "webhook.deleted", { type: "webhook", id: c.params.id }); c.json(200, { deleted: true }); });
+  router.post("/api/admin/webhooks/:id/test", (c) => { A(c, "config:write"); app.hooks.emit("ping", { message: "test" }); c.json(200, { queued: true }); });
+  router.get("/api/admin/webhooks/:id/deliveries", (c) => { A(c, "config:write"); c.json(200, { items: db.prepare("SELECT id,event,status,attempts,http_code,error,created_at FROM webhook_deliveries WHERE webhook_id=? ORDER BY id DESC LIMIT 50").all(+c.params.id) }); });
+
+  /* ---------- audit, courriels ---------- */
+  router.get("/api/admin/audit", (c) => { A(c, "audit:read"); const items = audit.query(c.query); c.json(200, { schema: "rdv.audit/1", items, next_cursor: items.length ? items[items.length - 1].id : null }); });
+  router.get("/api/admin/audit/export", (c) => {
+    const ctx = A(c, "audit:read");
+    const rows = audit.query({ ...c.query, limit: 100000 });
+    audit.log(ctx, "audit.exported", {}, { count: rows.length, format: c.query.format || "csv" });
+    if (c.query.format === "json") return c.text(200, JSON.stringify({ schema: "rdv.audit/1", items: rows }), "application/json", { "content-disposition": 'attachment; filename="audit.json"' });
+    const head = ["id", "ts", "actor_type", "actor_id", "actor_label", "action", "target_type", "target_id", "ip", "via_token", "detail"];
+    const csv = [head.join(",")].concat(rows.map((r) => [r.id, new Date(r.ts).toISOString(), r.actor_type, r.actor_id, r.actor_label, r.action, r.target_type, r.target_id, r.ip, r.via_token, JSON.stringify(r.detail)].map(U.csvCell).join(","))).join("\n");
+    c.text(200, csv, "text/csv; charset=utf-8", { "content-disposition": 'attachment; filename="audit.csv"' });
+  });
+  router.get("/api/admin/retention", (c) => { A(c, "audit:read"); c.json(200, { audit_days: cfg.auditRetentionDays, ip_days: cfg.ipRetentionDays, outbox_days: 30, webhook_deliveries_days: 14, sessions: "à l'expiration" }); });
+  /* ---------- configuration SMTP (mot de passe chiffré, jamais renvoyé) ---------- */
+  const smtpView = () => { const c = app.mail.smtpConfig(); return c ? { source: c.source, host: c.host, port: c.port, secure: c.secure, user: c.user, from: c.from || "", has_password: !!c.pass } : { source: null }; };
+  const sessionOnly = (c) => { if (c.token) throw new U.HttpError(403, "Réservé à la session web."); };
+  router.get("/api/admin/smtp", (c) => { A(c, "config:write"); sessionOnly(c); c.json(200, smtpView()); });
+  router.put("/api/admin/smtp", (c) => {
+    const ctx = A(c, "config:write"); sessionOnly(c); const b = c.body || {};
+    const host = U.clean(b.host, 253).toLowerCase(), port = int(b.port, 1, 65535, "Port"), user = U.clean(b.user, 254), from = U.clean(b.from, 254);
+    if (!/^[a-z0-9.-]+$/.test(host)) throw new U.HttpError(400, "Serveur invalide.");
+    if (!["tls", "starttls", "none"].includes(b.secure)) throw new U.HttpError(400, "Sécurité invalide.");
+    const prev = settings.raw("smtp");
+    let pass_enc = prev ? prev.pass_enc : null;
+    if (b.password) pass_enc = U.encrypt(cfg.secret, String(b.password).slice(0, 300));
+    if (user && !pass_enc) throw new U.HttpError(400, "Mot de passe requis avec un identifiant.");
+    if (from && !/^[^<>\r\n]*<[^<>\s]+@[^<>\s]+>$|^[^<>\s@]+@[^<>\s@]+$/.test(from)) throw new U.HttpError(400, "Expéditeur invalide.");
+    settings.put("smtp", { host, port, secure: b.secure, user, pass_enc: user ? pass_enc : null, from });
+    audit.log(ctx, "smtp.updated", { type: "settings" }, { host, port, secure: b.secure, user_set: !!user });
+    const requeued = app.mail.requeueSkipped();
+    c.json(200, { ...smtpView(), requeued });
+  });
+  router.delete("/api/admin/smtp", (c) => { const ctx = A(c, "config:write"); sessionOnly(c); settings.del("smtp"); audit.log(ctx, "smtp.removed", { type: "settings" }); c.json(200, smtpView()); });
+  router.post("/api/admin/smtp/test", async (c) => {
+    const ctx = A(c, "config:write"); sessionOnly(c);
+    const to = (c.body || {}).to || c.user.email; if (!U.validEmail(to)) throw new U.HttpError(400, "Adresse invalide.");
+    const sc = app.mail.smtpConfig(); if (!sc) throw new U.HttpError(409, "SMTP non configuré.");
+    if (!limiter.hit("smtp-test:" + c.user.id, 10, 600000)) throw new U.HttpError(429, "Trop d'essais.");
+    try {
+      await require("./smtp").send(sc, { to, subject: "Test d'envoi — " + (settings.get("brand_name") || cfg.appName), body: "Si vous lisez ce message, l'envoi d'e-mails fonctionne.\n" });
+      audit.log(ctx, "smtp.test", {}, { to, ok: true }); c.json(200, { ok: true, to });
+    } catch (e) { audit.log(ctx, "smtp.test", {}, { to, ok: false }); c.json(200, { ok: false, error: String(e.message).slice(0, 300) }); }
+  });
+  router.get("/api/admin/outbox", (c) => { A(c, "config:write"); c.json(200, { smtp: !!app.mail.smtpConfig(), items: db.prepare("SELECT id,to_addr,subject,kind,status,attempts,last_error,created_at,sent_at FROM outbox ORDER BY id DESC LIMIT 50").all() }); });
+  router.post("/api/admin/mail/test", (c) => {
+    const ctx = A(c, "config:write"); const to = (c.body || {}).to || (c.user && c.user.email);
+    if (!U.validEmail(to)) throw new U.HttpError(400, "Adresse invalide.");
+    app.mail.queue(to, "Test d'envoi", "Si vous lisez ce message, l'envoi d'e-mails fonctionne.", { kind: "test" });
+    audit.log(ctx, "mail.test", {}, { to }); c.json(200, { queued: true, smtp: !!app.mail.smtpConfig() });
+  });
+}
+module.exports = { register };

@@ -1,0 +1,107 @@
+"use strict";
+const { DatabaseSync } = require("node:sqlite");
+
+const MIGRATIONS = [
+`
+CREATE TABLE users(
+  id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE COLLATE NOCASE, name TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'staff',
+  pw_hash TEXT, totp_secret TEXT, totp_enabled INTEGER NOT NULL DEFAULT 0, oidc_sub TEXT UNIQUE,
+  active INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, last_login INTEGER
+);
+CREATE TABLE sessions(
+  id_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, csrf TEXT NOT NULL,
+  created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, ip TEXT, ua TEXT
+);
+CREATE TABLE resources(
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'person', color TEXT NOT NULL DEFAULT '#0f6b5b',
+  active INTEGER NOT NULL DEFAULT 1, position INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE availability(
+  id INTEGER PRIMARY KEY, resource_id INTEGER NOT NULL REFERENCES resources(id) ON DELETE CASCADE,
+  weekday INTEGER NOT NULL CHECK(weekday BETWEEN 0 AND 6), start_min INTEGER NOT NULL, end_min INTEGER NOT NULL CHECK(end_min > start_min)
+);
+CREATE TABLE exceptions(
+  id INTEGER PRIMARY KEY, resource_id INTEGER REFERENCES resources(id) ON DELETE CASCADE,
+  start_ts INTEGER NOT NULL, end_ts INTEGER NOT NULL, reason TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE services(
+  id INTEGER PRIMARY KEY, slug TEXT NOT NULL UNIQUE, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+  duration_min INTEGER NOT NULL, buffer_before INTEGER NOT NULL DEFAULT 0, buffer_after INTEGER NOT NULL DEFAULT 0,
+  price_cents INTEGER NOT NULL DEFAULT 0, currency TEXT NOT NULL DEFAULT 'EUR',
+  location TEXT NOT NULL DEFAULT 'onsite', location_detail TEXT NOT NULL DEFAULT '',
+  visio_mode TEXT NOT NULL DEFAULT 'none', visio_url TEXT NOT NULL DEFAULT '',
+  capacity INTEGER NOT NULL DEFAULT 1, min_notice_min INTEGER NOT NULL DEFAULT 120, max_days_ahead INTEGER NOT NULL DEFAULT 60,
+  step_min INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, position INTEGER NOT NULL DEFAULT 0,
+  questions TEXT NOT NULL DEFAULT '[]', color TEXT NOT NULL DEFAULT '#0f6b5b', require_phone INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE service_resources(
+  service_id INTEGER NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+  resource_id INTEGER NOT NULL REFERENCES resources(id) ON DELETE CASCADE, PRIMARY KEY(service_id, resource_id)
+);
+CREATE TABLE bookings(
+  id INTEGER PRIMARY KEY, ref TEXT NOT NULL UNIQUE, service_id INTEGER NOT NULL REFERENCES services(id),
+  resource_id INTEGER REFERENCES resources(id) ON DELETE SET NULL,
+  start_ts INTEGER NOT NULL, end_ts INTEGER NOT NULL, block_start INTEGER NOT NULL, block_end INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'confirmed', name TEXT NOT NULL, email TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '', answers TEXT NOT NULL DEFAULT '{}', token_hash TEXT NOT NULL UNIQUE,
+  visio_url TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT 'public', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+  cancelled_at INTEGER, cancel_reason TEXT NOT NULL DEFAULT '', ip TEXT
+);
+CREATE INDEX bookings_time ON bookings(start_ts);
+CREATE INDEX bookings_block ON bookings(resource_id, block_start, block_end);
+CREATE INDEX bookings_email ON bookings(email);
+CREATE TABLE reminders_sent(booking_id INTEGER NOT NULL REFERENCES bookings(id) ON DELETE CASCADE, hours INTEGER NOT NULL, PRIMARY KEY(booking_id, hours));
+CREATE TABLE waitlist(
+  id INTEGER PRIMARY KEY, service_id INTEGER NOT NULL REFERENCES services(id) ON DELETE CASCADE, date TEXT NOT NULL,
+  name TEXT NOT NULL, email TEXT NOT NULL, created_at INTEGER NOT NULL, notified_at INTEGER
+);
+CREATE TABLE outbox(
+  id INTEGER PRIMARY KEY, to_addr TEXT NOT NULL, subject TEXT NOT NULL, body TEXT NOT NULL, ics TEXT, kind TEXT NOT NULL DEFAULT 'mail',
+  status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT, send_after INTEGER NOT NULL,
+  created_at INTEGER NOT NULL, sent_at INTEGER
+);
+CREATE TABLE api_tokens(
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, prefix TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, scopes TEXT NOT NULL,
+  service_ids TEXT, expires_at INTEGER, last_used INTEGER, created_by INTEGER, created_at INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE webhooks(
+  id INTEGER PRIMARY KEY, url TEXT NOT NULL, secret TEXT NOT NULL, events TEXT NOT NULL DEFAULT '*', active INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL, failures INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE webhook_deliveries(
+  id INTEGER PRIMARY KEY, webhook_id INTEGER NOT NULL REFERENCES webhooks(id) ON DELETE CASCADE, event TEXT NOT NULL, payload TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0, http_code INTEGER, error TEXT,
+  next_at INTEGER NOT NULL, created_at INTEGER NOT NULL
+);
+CREATE TABLE audit(
+  id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, actor_type TEXT NOT NULL, actor_id TEXT, actor_label TEXT, action TEXT NOT NULL,
+  target_type TEXT, target_id TEXT, detail TEXT NOT NULL DEFAULT '{}', ip TEXT, via_token INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX audit_ts ON audit(ts);
+CREATE INDEX audit_action ON audit(action);
+CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+`,
+`
+ALTER TABLE users ADD COLUMN recovery TEXT;
+`,
+];
+
+function open(file) {
+  const db = new DatabaseSync(file);
+  db.exec("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA synchronous=NORMAL;");
+  let v = db.prepare("PRAGMA user_version").get().user_version;
+  while (v < MIGRATIONS.length) {
+    db.exec("BEGIN");
+    try { db.exec(MIGRATIONS[v]); db.exec(`PRAGMA user_version=${v + 1}`); db.exec("COMMIT"); }
+    catch (e) { db.exec("ROLLBACK"); throw e; }
+    v++;
+  }
+  return db;
+}
+function tx(db, fn) {
+  db.exec("BEGIN IMMEDIATE");
+  try { const r = fn(); db.exec("COMMIT"); return r; }
+  catch (e) { try { db.exec("ROLLBACK"); } catch {} throw e; }
+}
+const num = (x) => (typeof x === "bigint" ? Number(x) : x);
+module.exports = { open, tx, num, schemaVersion: MIGRATIONS.length };

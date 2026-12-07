@@ -1,0 +1,65 @@
+"use strict";
+const DEFAULTS = {
+  brand_name: "",            // vide = APP_NAME
+  brand_color: "#0f6b5b",
+  logo_url: "",
+  tagline: "Prenez rendez-vous en ligne en quelques clics.",
+  tz: "Europe/Paris",
+  locale: "fr",
+  vocab: { client: "client", appointment: "rendez-vous", provider: "professionnel" },
+  confirm_text: "Merci, tout est enregistré.",
+  footer: "",
+  legal_url: "",
+  public_enabled: true,
+  reminders: [24, 2],
+  cancel_limit_hours: 0,
+  booking_rate_per_hour: 6,
+  max_open_per_email: 3,
+  jitsi_url: "https://meet.jit.si",
+  notify_email: "",           // adresse du professionnel (copie des réservations)
+  ical_token: "",
+  waitlist_enabled: true,
+  show_powered_by: true,
+};
+const VALIDATE = {
+  brand_name: (v) => typeof v === "string" && v.length <= 80,
+  brand_color: (v) => typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v),
+  logo_url: (v) => typeof v === "string" && (v === "" || /^https:\/\/[^\s"'<>]+$/.test(v)) && v.length <= 500,
+  tagline: (v) => typeof v === "string" && v.length <= 200,
+  tz: (v) => require("./util").validTz(v),
+  locale: (v) => ["fr", "en"].includes(v),
+  vocab: (v) => v && typeof v === "object" && Object.values(v).every((x) => typeof x === "string" && x.length <= 40),
+  confirm_text: (v) => typeof v === "string" && v.length <= 500,
+  footer: (v) => typeof v === "string" && v.length <= 300,
+  legal_url: (v) => typeof v === "string" && (v === "" || /^https?:\/\/[^\s"'<>]+$/.test(v)),
+  public_enabled: (v) => typeof v === "boolean",
+  reminders: (v) => Array.isArray(v) && v.length <= 4 && v.every((x) => Number.isInteger(x) && x > 0 && x <= 720),
+  cancel_limit_hours: (v) => Number.isInteger(v) && v >= 0 && v <= 720,
+  booking_rate_per_hour: (v) => Number.isInteger(v) && v >= 1 && v <= 1000,
+  max_open_per_email: (v) => Number.isInteger(v) && v >= 1 && v <= 100,
+  jitsi_url: (v) => typeof v === "string" && /^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(v),
+  notify_email: (v) => typeof v === "string" && (v === "" || require("./util").validEmail(v)),
+  waitlist_enabled: (v) => typeof v === "boolean",
+  show_powered_by: (v) => typeof v === "boolean",
+};
+function make(db) {
+  const get = db.prepare("SELECT value FROM settings WHERE key=?");
+  const put = db.prepare("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value");
+  return {
+    all() {
+      const out = { ...DEFAULTS, vocab: { ...DEFAULTS.vocab } };
+      for (const r of db.prepare("SELECT key,value FROM settings").all()) if (r.key in DEFAULTS) out[r.key] = JSON.parse(r.value);
+      return out;
+    },
+    raw(k) { const r = get.get(k); return r ? JSON.parse(r.value) : null; },
+    put(k, v) { put.run(k, JSON.stringify(v)); },
+    del(k) { db.prepare("DELETE FROM settings WHERE key=?").run(k); },
+    get(k) { const r = get.get(k); return r ? JSON.parse(r.value) : DEFAULTS[k]; },
+    set(k, v) {
+      if (k !== "ical_token" && !(k in VALIDATE)) throw Object.assign(new Error(`Réglage inconnu : ${k}`), { status: 400 });
+      if (k !== "ical_token" && !VALIDATE[k](v)) throw Object.assign(new Error(`Valeur invalide pour ${k}`), { status: 400 });
+      put.run(k, JSON.stringify(v));
+    },
+  };
+}
+module.exports = { make, DEFAULTS, VALIDATE };

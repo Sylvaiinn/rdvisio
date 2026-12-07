@@ -1,0 +1,402 @@
+"use strict";
+const root = $("#app");
+let ME = null, APPINFO = null, SETTINGS = null, SERVICES = [], RESOURCES = [];
+const WD = ["Dimanche", "Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi"];
+const WD_ORDER = [1, 2, 3, 4, 5, 6, 0];
+const ROLE = { owner: "Propriétaire", admin: "Administrateur", staff: "Équipe" };
+const isAdmin = () => ME && ["owner", "admin"].includes(ME.role);
+const run = async (fn) => { try { return await fn(); } catch (e) { if (e.status === 401) return boot(); toast(e.message, true); } };
+const field = (label, input, hint) => h("div", {}, h("label", {}, label), input, hint ? h("div", { class: "muted small" }, hint) : null);
+const inp = (name, v = "", o = {}) => h("input", { name, value: v ?? "", ...o });
+const sel = (name, opts, v) => h("select", { name }, opts.map(([val, lab]) => h("option", { value: val, selected: String(val) === String(v) }, lab)));
+const chk = (name, v, label) => h("label", { style: "font-weight:400;display:flex;align-items:center" }, h("input", { type: "checkbox", name, checked: !!v }), label);
+function modal(title, body, actions = []) {
+  const d = h("dialog", {}, h("h2", {}, title), body, h("div", { class: "row fit", style: "margin-top:16px;justify-content:flex-end" }, actions.map((a) => h("button", { class: a.class || "", on: { click: async (e) => { const r = await a.run(d, e); if (r !== false) d.close(); } } }, a.label)), h("button", { on: { click: () => d.close() } }, "Fermer")));
+  d.addEventListener("close", () => d.remove());
+  document.body.append(d); d.showModal(); return d;
+}
+const fd = (form) => Object.fromEntries(new FormData(form));
+const statusBadge = (s) => h("span", { class: "badge " + s }, STATUS[s] || s);
+
+/* ---------- connexion / installation ---------- */
+async function boot() {
+  try {
+    const r = await api("GET", "/api/admin/me");
+    ME = r.user; APPINFO = r.app; setCsrf(r.csrf);
+    const cfg = await api("GET", "/api/public/config"); setTz(cfg.tz);
+    return shell();
+  } catch (e) { if (e.status !== 401) return mount(root, h("main", { class: "card" }, notice(e.message))); }
+  const cfg = await api("GET", "/api/public/config");
+  loginScreen(cfg);
+}
+function loginScreen(cfg) {
+  const err = new URLSearchParams(location.search).get("auth_error");
+  const setup = cfg.needs_setup;
+  const f = h("form", { on: { submit: (e) => { e.preventDefault(); run(async () => {
+    const d = fd(f);
+    try {
+      const r = setup ? await api("POST", "/api/admin/setup", d) : await api("POST", "/api/admin/login", d);
+      setCsrf(r.csrf); history.replaceState({}, "", "/admin"); boot();
+    } catch (er) { if (er.data && er.data.totp_required) { f.querySelector(".totp").classList.remove("hidden"); f.querySelector("[name=totp]").focus(); toast("Saisissez votre code à deux facteurs."); } else throw er; }
+  }); } } },
+    h("div", { class: "login-head" }, h("img", { src: "/static/logo.svg", alt: "", class: "logo" }), h("h1", {}, setup ? "Bienvenue sur Rdvisio" : cfg.name), h("p", { class: "muted" }, setup ? "Créez le compte propriétaire. Il pourra ensuite ajouter son équipe." : "Connectez-vous pour gérer vos rendez-vous.")),
+    err ? notice({ forbidden: "Accès refusé : votre compte SSO n'appartient à aucun groupe autorisé.", state: "Session SSO expirée, réessayez.", exists: "Une adresse identique existe déjà.", disabled: "Compte désactivé." }[err] || "Échec de la connexion SSO.") : null,
+    setup ? [field("Nom de l'établissement", inp("brand_name", "", { maxLength: 80, placeholder: "Cabinet Dupont" })), field("Votre nom", inp("name", "", { required: true }))] : null,
+    field("E-mail", inp("email", "", { type: "email", required: true, autocomplete: "username" })),
+    field("Mot de passe", inp("password", "", { type: "password", required: true, autocomplete: setup ? "new-password" : "current-password", minLength: setup ? 12 : 1 }), setup ? "12 caractères minimum, lettres et chiffres." : null),
+    !setup ? h("div", { class: "totp hidden" }, field("Code à deux facteurs", inp("totp", "", { inputMode: "numeric", autocomplete: "one-time-code", maxLength: 8 }))) : null,
+    h("div", { style: "margin-top:16px" }, h("button", { class: "primary", type: "submit" }, setup ? "Créer le compte" : "Se connecter"), " ",
+      !setup && cfg.auth.oidc ? h("a", { class: "btn", href: "/auth/login" }, cfg.auth.oidc.label) : null));
+  mount(root, h("main", { class: "card login" }, f));
+  if (!setup && !cfg.auth.local) f.querySelectorAll("input,button[type=submit]").forEach((x) => x.disabled = true);
+}
+
+/* ---------- coque ---------- */
+const PAGES = [
+  ["dashboard", "Tableau de bord", dashboard, false, "grid"], ["agenda", "Agenda", agendaPage, false, "calendar"], ["bookings", "Rendez-vous", bookingsPage, false, "list"], ["services", "Services", servicesPage, true, "layers"], ["resources", "Agendas et horaires", resourcesPage, true, "clock"],
+  ["settings", "Personnalisation", settingsPage, true, "sparkles"], ["email", "Courriels", emailPage, true, "mail"], ["team", "Équipe", teamPage, true, "users"], ["integrations", "Intégrations", integrationsPage, true, "plug"], ["audit", "Journal d'audit", auditPage, true, "shield"], ["account", "Mon compte", accountPage, false, "user"],
+];
+async function shell() {
+  const page = (location.hash.slice(1) || "dashboard").split("?")[0];
+  const cur = PAGES.find((p) => p[0] === page && (!p[3] || isAdmin())) || PAGES[0];
+  const content = h("div", { class: "content" });
+  document.title = `${cur[1]} — ${APPINFO.name}`;
+  mount(root, h("div", { class: "app" },
+    h("nav", { class: "side", "aria-label": "Navigation" }, h("div", { class: "brandrow" }, h("img", { src: "/static/logo.svg", alt: "" }), h("div", {}, h("b", {}, APPINFO.name), h("span", {}, "Administration"))),
+      PAGES.filter((p) => !p[3] || isAdmin()).map((p) => h("a", { class: "nav", href: "#" + p[0], "aria-current": p[0] === cur[0] ? "page" : null }, icon(p[4]), h("span", {}, p[1]))),
+      h("div", { class: "sep" }), h("a", { class: "nav", href: "/book", target: "_blank", rel: "noopener" }, icon("external"), h("span", {}, "Page de réservation")),
+      h("div", { class: "who" }, h("b", {}, ME.name), h("div", { class: "muted" }, ROLE[ME.role]), h("button", { class: "link", style: "padding:6px 0 0", on: { click: logout } }, icon("logout"), "Se déconnecter"))), content));
+  [SERVICES, RESOURCES] = await Promise.all([api("GET", "/api/admin/services").then((r) => r.items), api("GET", "/api/admin/resources").then((r) => r.items)]);
+  SETTINGS = (await api("GET", "/api/admin/settings")).settings;
+  await run(() => cur[2](content, new URLSearchParams(location.hash.split("?")[1] || "")));
+}
+async function logout() { await run(async () => { await api("POST", "/api/admin/logout", {}); ME = null; setCsrf(null); boot(); }); }
+window.addEventListener("hashchange", () => ME && shell());
+const pageHead = (title, sub, ...actions) => h("div", { class: "bar" }, h("div", { class: "pagehead", style: "margin:0" }, h("h1", {}, title), sub ? h("p", {}, sub) : null), actions.length ? h("div", { class: "row fit" }, actions) : null);
+
+/* ---------- tableau de bord ---------- */
+const itemRow = (b) => h("div", { class: "item" }, h("div", { class: "t" }, h("b", {}, fmtTime(b.start)), h("span", {}, fmtShortDay(b.start))), h("div", { class: "w" }, h("b", {}, b.name), h("span", { class: "muted small" }, b.service.name)),
+  b.visio_url ? h("span", { class: "badge done", title: "Visioconférence" }, icon("video")) : null, h("button", { class: "ghost", "aria-label": "Détails", on: { click: () => bookingDetail(b.id) } }, icon("right")));
+async function dashboard(el) {
+  const d = await api("GET", "/api/admin/dashboard");
+  const s = d.stats30, n = d.statsNext30;
+  const wdMax = Math.max(1, ...n.weekday);
+  const hello = new Intl.DateTimeFormat("fr-FR", { weekday: "long", day: "numeric", month: "long", timeZone: d.tz }).format(new Date());
+  mount(el, pageHead("Bonjour " + ME.name.split(" ")[0] + "", hello.charAt(0).toUpperCase() + hello.slice(1), h("button", { class: "primary", on: { click: () => newBooking() } }, icon("plus"), "Nouveau rendez-vous")),
+    !APPINFO.smtp ? h("div", { class: "notice warn" }, icon("alert"), h("div", {}, "L'envoi d'e-mails n'est pas configuré : les clients ne reçoivent ni confirmation ni rappel. ", h("a", { href: "#email" }, "Configurer les courriels"))) : null,
+    !SERVICES.length ? h("div", { class: "card" }, h("h2", {}, "Démarrage rapide"), h("p", { class: "muted" }, "Aucun service n'existe encore. Partez d'un modèle métier prêt à l'emploi, ou créez vos services un par un."), h("div", { class: "row fit" }, h("a", { class: "btn primary", href: "#settings" }, icon("sparkles"), "Choisir un modèle"), h("a", { class: "btn", href: "#services" }, "Créer un service"))) : null,
+    h("div", { class: "stats" }, [["calendar", "À venir (30 jours)", n.confirmed], ["check", "Réalisés (30 jours)", s.done + s.confirmed], ["ban", "Annulés (30 jours)", s.cancelled], ["trend", "Taux d'absence", Math.round(s.noshow_rate * 100) + " %"]].map(([ic, l, v]) => h("div", { class: "stat" }, h("div", { class: "ic" }, icon(ic)), h("span", { class: "l" }, l), h("b", {}, v)))),
+    h("div", { class: "cols" },
+      h("div", {}, h("div", { class: "card" }, h("h2", {}, "Aujourd'hui"), d.today.length ? d.today.map(itemRow) : h("div", { class: "empty" }, icon("calendar"), h("span", {}, "Rien de prévu aujourd'hui."))),
+        h("div", { class: "card" }, h("h2", {}, "Prochains rendez-vous"), d.upcoming.length ? d.upcoming.map(itemRow) : h("div", { class: "empty" }, icon("inbox"), h("span", {}, "Aucun rendez-vous à venir. Partagez votre lien de réservation !"), h("a", { class: "btn", href: "/book", target: "_blank" }, icon("external"), "Ouvrir ma page")))),
+      h("div", {}, h("div", { class: "card" }, h("h2", {}, "Charge des 30 prochains jours"), h("div", { class: "bars" }, WD_ORDER.map((i) => { const b = h("div", { title: `${WD[i]} : ${n.weekday[i]}` }, h("em", {}, n.weekday[i] || ""), h("span", {}, WD[i].slice(0, 3))); b.style.height = Math.max(4, Math.round(n.weekday[i] / wdMax * 100)) + "%"; return b; }))),
+        h("div", { class: "card" }, h("h2", {}, "Partager ma page"), h("p", { class: "muted small" }, "Lien à mettre sur votre site, vos réseaux ou votre signature d'e-mail."), h("pre", { class: "mono" }, APPINFO.public_url + "/book"),
+          h("button", { on: { click: () => { navigator.clipboard.writeText(APPINFO.public_url + "/book").then(() => toast("Lien copié.")); } } }, icon("copy"), "Copier le lien")))));
+}
+
+/* ---------- agenda hebdomadaire ---------- */
+let AG = { monday: null, res: "" };
+const mondayOf = (key) => { const [y, m, d] = key.split("-").map(Number); const wd = (new Date(Date.UTC(y, m - 1, d)).getUTCDay() + 6) % 7; return addDaysKey(key, -wd); };
+async function agendaPage(el) {
+  if (!AG.monday) AG.monday = mondayOf(todayKey());
+  const days = Array.from({ length: 7 }, (_, i) => addDaysKey(AG.monday, i));
+  const dayStart = (k) => zoned(...k.split("-").map(Number), 0, 0);
+  const from = dayStart(days[0]), to = dayStart(addDaysKey(days[6], 1));
+  const q = new URLSearchParams({ from, to, limit: 800 }); if (AG.res) q.set("resourceId", AG.res);
+  const items = (await api("GET", "/api/admin/bookings?" + q)).items.filter((b) => b.status !== "cancelled");
+  // plage horaire affichée : ouvertures + rendez-vous
+  let h0 = 8, h1 = 19;
+  for (const r of RESOURCES) for (const a of r.availability) { h0 = Math.min(h0, +a.start.slice(0, 2)); h1 = Math.max(h1, Math.ceil(+a.end.slice(0, 2) + (+a.end.slice(3) ? 1 : 0))); }
+  for (const b of items) { h0 = Math.min(h0, Math.floor((b.start - dayStart(dayKey(b.start))) / 3600000)); h1 = Math.max(h1, Math.ceil((b.end - dayStart(dayKey(b.start))) / 3600000)); }
+  h0 = Math.max(0, h0); h1 = Math.min(24, h1);
+  const HH = 58, height = (h1 - h0) * HH;
+  const openWd = new Set(); for (const r of RESOURCES.filter((x) => x.active && (!AG.res || String(x.id) === AG.res))) for (const a of r.availability) openWd.add(a.weekday);
+  const title = `${fmt(from, { day: "numeric", month: "long" })} – ${fmt(to - 1, { day: "numeric", month: "long", year: "numeric" })}`;
+  const gutter = h("div", { class: "gutter", style: `height:${height}px` }, Array.from({ length: h1 - h0 }, (_, i) => { const t = h("span", {}, `${pad(h0 + i)}:00`); t.style.top = i * HH + "px"; return i ? t : null; }));
+  const cols = days.map((k) => {
+    const [y, m, d] = k.split("-").map(Number), wd = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+    const col = h("div", { class: "daycol" + (openWd.size && !openWd.has(wd) ? " off" : ""), style: `height:${height}px`, title: "Cliquer pour créer un rendez-vous", on: { click: (e) => { if (e.target !== col && !e.target.classList.contains("hl")) return; const mins = Math.round(((e.offsetY + (e.target === col ? 0 : e.target.offsetTop)) / HH * 60 + h0 * 60) / 30) * 30; newBooking(zoned(y, m, d, Math.floor(mins / 60), mins % 60)); } } });
+    for (let i = 1; i < h1 - h0; i++) { const l = h("div", { class: "hl" }); l.style.top = i * HH + "px"; col.append(l); }
+    const ds = dayStart(k), evs = items.filter((b) => dayKey(b.start) === k).sort((a, b) => a.start - b.start);
+    const lanes = []; // affectation de colonnes aux rendez-vous qui se chevauchent
+    for (const b of evs) { let l = lanes.findIndex((end) => end <= b.start); if (l < 0) { l = lanes.length; lanes.push(0); } lanes[l] = b.end; b._l = l; }
+    for (const b of evs) {
+      const top = (b.start - ds) / 3600000 * HH - h0 * HH, hgt = Math.max(24, (b.end - b.start) / 3600000 * HH - 2);
+      const svc = SERVICES.find((x) => x.id === b.service.id), n = lanes.length;
+      const ev = h("button", { class: "ev" + (b.end < Date.now() ? " past" : ""), title: `${b.name} — ${b.service.name}`, on: { click: (e) => { e.stopPropagation(); bookingDetail(b.id); } } }, h("b", {}, `${fmtTime(b.start)} ${b.name}`), hgt > 40 ? b.service.name : null);
+      ev.style.top = top + "px"; ev.style.height = hgt + "px"; ev.style.setProperty("--c", (svc && svc.color) || "#0f6b5b");
+      if (n > 1) { ev.style.left = `calc(${b._l / n * 100}% + 2px)`; ev.style.right = `calc(${(1 - (b._l + 1) / n) * 100}% + 2px)`; }
+      col.append(ev);
+    }
+    if (k === todayKey() && Date.now() >= ds + h0 * 3600000 && Date.now() <= ds + h1 * 3600000) { const nl = h("div", { class: "nowline" }); nl.style.top = ((Date.now() - ds) / 3600000 * HH - h0 * HH) + "px"; col.append(nl); }
+    return col;
+  });
+  const head = h("div", { class: "week-head" }, h("div", {}), days.map((k) => { const [y, m, d] = k.split("-").map(Number); const ms = zoned(y, m, d, 12, 0); return h("div", { class: k === todayKey() ? "today" : "" }, fmt(ms, { weekday: "short" }), h("b", {}, d)); }));
+  mount(el, pageHead("Agenda", title,
+    h("div", { class: "row fit mid" }, RESOURCES.length > 1 ? h("select", { style: "width:auto", "aria-label": "Agenda", on: { change: (e) => { AG.res = e.target.value; agendaPage(el); } } }, h("option", { value: "" }, "Tous les agendas"), RESOURCES.map((r) => h("option", { value: r.id, selected: String(r.id) === AG.res }, r.name))) : null,
+      h("button", { "aria-label": "Semaine précédente", on: { click: () => { AG.monday = addDaysKey(AG.monday, -7); agendaPage(el); } } }, icon("left")), h("button", { on: { click: () => { AG.monday = mondayOf(todayKey()); agendaPage(el); } } }, "Aujourd'hui"), h("button", { "aria-label": "Semaine suivante", on: { click: () => { AG.monday = addDaysKey(AG.monday, 7); agendaPage(el); } } }, icon("right")),
+      h("button", { class: "primary", on: { click: () => newBooking() } }, icon("plus"), "Nouveau"))),
+    h("div", { class: "week" }, head, h("div", { class: "week-body", id: "wb" }, gutter, cols)));
+  const wb = $("#wb"); const nowH = (Date.now() - dayStart(todayKey())) / 3600000;
+  if (wb && AG.monday === mondayOf(todayKey()) && nowH > h0 && nowH < h1) wb.scrollTop = Math.max(0, (nowH - h0 - 1.5) * HH);
+}
+
+/* ---------- rendez-vous ---------- */
+let BF = { from: null, to: null, status: "confirmed", q: "" };
+async function bookingsPage(el) {
+  if (!BF.from) { BF.from = todayKey(); BF.to = addDaysKey(todayKey(), 30); }
+  const f = h("form", { class: "row end", on: { submit: (e) => { e.preventDefault(); BF = { ...fd(f) }; bookingsPage(el); } } },
+    field("Du", inp("from", BF.from, { type: "date" })), field("Au", inp("to", BF.to, { type: "date" })),
+    field("Statut", sel("status", [["", "Tous"], ["confirmed", "Confirmés"], ["done", "Terminés"], ["noshow", "Absents"], ["cancelled", "Annulés"]], BF.status)), field("Recherche", inp("q", BF.q, { placeholder: "Nom, e-mail, référence" })), h("button", { class: "primary" }, "Filtrer"));
+  const [fy, fm, fdd] = BF.from.split("-").map(Number), [ty, tm, td] = BF.to.split("-").map(Number);
+  const q = new URLSearchParams({ from: zoned(fy, fm, fdd, 0, 0), to: zoned(ty, tm, td + 1, 0, 0), limit: 500, order: BF.status === "cancelled" || BF.status === "done" ? "desc" : "asc" });
+  if (BF.status) q.set("status", BF.status); if (BF.q) q.set("q", BF.q);
+  const r = await api("GET", "/api/admin/bookings?" + q);
+  mount(el, h("div", { class: "bar" }, h("h1", {}, "Rendez-vous"), h("div", { class: "row fit" }, h("a", { class: "btn", href: "/api/admin/bookings/export?" + q }, "Exporter (CSV)"), h("button", { class: "primary", on: { click: () => newBooking() } }, "+ Nouveau"))),
+    h("div", { class: "card" }, f), h("div", { class: "card scroll" }, r.items.length ? h("table", {}, h("thead", {}, h("tr", {}, ["Date", "Client", "Service", "Statut", ""].map((x) => h("th", {}, x)))), h("tbody", {}, r.items.map((b) => h("tr", {},
+      h("td", {}, fmtShortDay(b.start) + " " + fmtTime(b.start)), h("td", {}, b.name, h("div", { class: "muted small" }, b.email)), h("td", {}, b.service.name), h("td", {}, statusBadge(b.status)),
+      h("td", { class: "right" }, h("button", { class: "link", on: { click: () => bookingDetail(b.id) } }, "Détails")))))) : h("p", { class: "muted" }, "Aucun rendez-vous pour ces critères.")));
+}
+async function bookingDetail(id) {
+  const b = await api("GET", "/api/admin/bookings/" + id);
+  const again = () => { const el = $(".content"); if (location.hash.startsWith("#bookings")) bookingsPage(el); else shell(); };
+  const answers = Object.entries(b.answers || {});
+  const act = (label, fn, cls) => ({ label, class: cls, run: async () => { try { await fn(); toast("Mis à jour."); again(); } catch (e) { toast(e.message, true); return false; } } });
+  const actions = [];
+  if (b.status === "confirmed") actions.push(act("Terminé", () => api("PATCH", "/api/admin/bookings/" + id, { status: "done" })), act("Absent", () => api("PATCH", "/api/admin/bookings/" + id, { status: "noshow" })), { label: "Déplacer", run: () => { moveDialog(b); } }, { label: "Annuler le RDV", class: "danger", run: () => { cancelDialog(b); } });
+  else if (b.status !== "cancelled") actions.push(act("Rétablir", () => api("PATCH", "/api/admin/bookings/" + id, { status: "confirmed" })));
+  const notes = h("textarea", { name: "notes" }, b.notes);
+  actions.push(act("Enregistrer les notes", () => api("PATCH", "/api/admin/bookings/" + id, { notes: notes.value })));
+  modal(`${b.name} — ${b.ref}`, h("div", {}, h("p", {}, statusBadge(b.status)), h("dl", {}, h("dt", {}, "Date"), h("dd", {}, fmtFull(b.start)), h("dt", {}, "Service"), h("dd", {}, b.service.name + ` (${b.service.duration_min} min)`),
+    h("dt", {}, "E-mail"), h("dd", {}, h("a", { href: "mailto:" + b.email }, b.email)), h("dt", {}, "Téléphone"), h("dd", {}, b.phone || "—"), h("dt", {}, "Origine"), h("dd", {}, b.source),
+    b.visio_url ? [h("dt", {}, "Visio"), h("dd", {}, h("a", { href: b.visio_url, target: "_blank", rel: "noopener noreferrer" }, "Ouvrir la salle"))] : null,
+    answers.map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]), b.cancel_reason ? [h("dt", {}, "Motif d'annulation"), h("dd", {}, b.cancel_reason)] : null), field("Notes internes", notes)), actions);
+}
+function cancelDialog(b) {
+  const reason = inp("reason", "", { placeholder: "Motif (communiqué au client)" }), notify = chk("notify", true, "Prévenir le client par e-mail");
+  modal("Annuler ce rendez-vous ?", h("div", {}, field("Motif", reason), notify), [{ label: "Confirmer l'annulation", class: "danger", run: async () => { try { await api("POST", `/api/admin/bookings/${b.id}/cancel`, { reason: reason.value, notify: notify.querySelector("input").checked }); toast("Annulé."); shell(); } catch (e) { toast(e.message, true); return false; } } }]);
+}
+function moveDialog(b) {
+  const box = h("div", {}), when = inp("w", toLocalInput(b.start), { type: "datetime-local" }), notify = chk("notify", true, "Prévenir le client par e-mail");
+  let from = todayKey();
+  const loadS = async () => { const r = await api("GET", `/api/admin/slots?serviceId=${b.service.id}&from=${from}&days=7`); mount(box, r.slots.length ? r.slots.map((s) => h("button", { class: "chip", on: { click: () => doMove(s.start) } }, fmtShortDay(s.start) + " " + fmtTime(s.start))) : h("p", { class: "muted" }, "Aucun créneau libre cette semaine."), h("div", {}, h("button", { class: "link", on: { click: () => { from = addDaysKey(from, 7); loadS(); } } }, "Semaine suivante →"))); };
+  const doMove = async (start, force) => { try { await api("PATCH", "/api/admin/bookings/" + b.id, { start, force: !!force, notify: notify.querySelector("input").checked }); toast("Déplacé."); d.close(); shell(); } catch (e) { toast(e.message, true); } };
+  const d = modal("Déplacer le rendez-vous", h("div", {}, h("h3", {}, "Créneaux libres"), box, h("h3", {}, "Ou choisir une heure précise"), field("Date et heure", when, "Ignore les horaires d'ouverture (jamais les conflits)."), h("button", { on: { click: () => doMove(fromLocalInput(when.value), true) } }, "Déplacer à cette heure"), notify));
+  loadS();
+}
+async function newBooking(prefill) {
+  const svc = sel("serviceId", SERVICES.filter((s) => s.active).map((s) => [s.id, `${s.name} (${s.duration_min} min)`]), SERVICES[0] && SERVICES[0].id);
+  const when = inp("when", prefill ? toLocalInput(prefill) : "", { type: "datetime-local", required: true });
+  const f = h("form", {}, field("Service", svc), field("Date et heure", when, "Saisie manuelle : horaires d'ouverture et délais ignorés, conflits refusés."),
+    field("Nom", inp("name", "", { required: true })), field("E-mail", inp("email", "", { type: "email", required: true })), field("Téléphone", inp("phone")), field("Notes", h("textarea", { name: "notes" })), chk("notify", true, "Envoyer la confirmation par e-mail"));
+  modal("Nouveau rendez-vous", f, [{ label: "Créer", class: "primary", run: async () => { try { const d = fd(f); await api("POST", "/api/admin/bookings", { serviceId: +d.serviceId, start: fromLocalInput(d.when), name: d.name, email: d.email, phone: d.phone, notes: d.notes, force: true, notify: !!d.notify }); toast("Créé."); shell(); } catch (e) { toast(e.message, true); return false; } } }]);
+}
+
+/* ---------- services ---------- */
+async function servicesPage(el) {
+  mount(el, h("div", { class: "bar" }, h("h1", {}, "Services"), h("button", { class: "primary", on: { click: () => serviceEditor() } }, "+ Nouveau service")),
+    h("div", { class: "card scroll" }, SERVICES.length ? h("table", {}, h("thead", {}, h("tr", {}, ["Service", "Durée", "Prix", "Lieu", "Places", "Statut", ""].map((x) => h("th", {}, x)))), h("tbody", {}, SERVICES.map((s) => h("tr", {},
+      h("td", {}, h("strong", {}, s.name), h("div", { class: "muted small" }, "/book/" + s.slug)), h("td", {}, s.duration_min + " min"), h("td", {}, money(s.price_cents, s.currency)), h("td", {}, LOC[s.location] + (s.visio_mode !== "none" ? " · " + s.visio_mode : "")), h("td", {}, s.capacity),
+      h("td", {}, h("span", { class: "badge " + (s.active ? "confirmed" : "cancelled") }, s.active ? "Actif" : "Archivé")), h("td", { class: "right" }, h("button", { class: "link", on: { click: () => serviceEditor(s) } }, "Modifier")))))) : h("p", { class: "muted" }, "Aucun service.")));
+}
+function serviceEditor(s = null) {
+  const n = !s; s = s || { name: "", description: "", duration_min: 30, buffer_before: 0, buffer_after: 0, price_cents: 0, currency: "EUR", location: "onsite", location_detail: "", visio_mode: "none", visio_url: "", capacity: 1, min_notice_min: 120, max_days_ahead: 60, step_min: 0, active: true, require_phone: false, color: "#0f6b5b", questions: [], resource_ids: [] };
+  const qBox = h("div", {}); let qs = JSON.parse(JSON.stringify(s.questions));
+  const drawQ = () => mount(qBox, qs.map((q, i) => h("div", { class: "row", style: "margin-bottom:6px" }, h("input", { value: q.label, placeholder: "Question", on: { input: (e) => q.label = e.target.value } }),
+    h("select", { on: { change: (e) => { q.type = e.target.value; drawQ(); } } }, [["text", "Texte court"], ["textarea", "Texte long"], ["select", "Liste"]].map(([v, l]) => h("option", { value: v, selected: q.type === v }, l))),
+    q.type === "select" ? h("input", { value: (q.options || []).join(", "), placeholder: "Choix, séparés par des virgules", on: { input: (e) => q.options = e.target.value.split(",").map((x) => x.trim()).filter(Boolean) } }) : null,
+    h("label", { style: "font-weight:400;flex:0 0 auto" }, h("input", { type: "checkbox", checked: !!q.required, on: { change: (e) => q.required = e.target.checked } }), "Requise"), h("button", { class: "link", on: { click: () => { qs.splice(i, 1); drawQ(); } } }, "Retirer"))),
+    h("button", { type: "button", on: { click: () => { qs.push({ label: "", type: "text", required: false }); drawQ(); } } }, "+ Ajouter une question"));
+  drawQ();
+  const f = h("form", { on: { submit: (e) => e.preventDefault() } }, field("Nom du service", inp("name", s.name, { required: true, maxLength: 100 })), field("Description", h("textarea", { name: "description" }, s.description)),
+    h("div", { class: "row" }, field("Durée (min)", inp("duration_min", s.duration_min, { type: "number", min: 5, max: 720 })), field("Marge avant (min)", inp("buffer_before", s.buffer_before, { type: "number", min: 0 })), field("Marge après (min)", inp("buffer_after", s.buffer_after, { type: "number", min: 0 }))),
+    h("div", { class: "row" }, field("Prix (en centimes)", inp("price_cents", s.price_cents, { type: "number", min: 0 }), "0 = gratuit. Information affichée, aucun paiement en ligne dans cette version."), field("Devise", inp("currency", s.currency, { maxLength: 3 })), field("Places par créneau", inp("capacity", s.capacity, { type: "number", min: 1 }), ">1 = atelier collectif")),
+    h("div", { class: "row" }, field("Lieu", sel("location", Object.entries(LOC), s.location)), field("Précision du lieu", inp("location_detail", s.location_detail, { placeholder: "Adresse, consigne…" }))),
+    h("div", { class: "row" }, field("Visioconférence", sel("visio_mode", [["none", "Aucune"], ["jitsi", "Salle Jitsi générée automatiquement"], ["link", "Lien fixe (Zoom, Meet, Teams…)"]], s.visio_mode)), field("Lien fixe (https)", inp("visio_url", s.visio_url, { type: "url" }))),
+    h("div", { class: "row" }, field("Délai minimal (min)", inp("min_notice_min", s.min_notice_min, { type: "number", min: 0 })), field("Réservable jusqu'à (jours)", inp("max_days_ahead", s.max_days_ahead, { type: "number", min: 1 })), field("Pas des créneaux (min)", inp("step_min", s.step_min, { type: "number", min: 0 }), "0 = durée du service")),
+    field("Couleur", inp("color", s.color, { type: "color" })), chk("require_phone", s.require_phone, "Téléphone obligatoire"), chk("active", s.active, "Visible et réservable"),
+    h("h3", {}, "Agendas concernés"), h("div", {}, RESOURCES.map((r) => h("label", { style: "font-weight:400" }, h("input", { type: "checkbox", name: "res", value: r.id, checked: s.resource_ids.includes(r.id) }), r.name))), h("p", { class: "muted small" }, "Aucun coché = tous les agendas actifs."),
+    h("h3", {}, "Questions avant le rendez-vous"), qBox);
+  const save = async () => {
+    const d = fd(f); const body = { name: d.name, description: d.description, duration_min: +d.duration_min, buffer_before: +d.buffer_before, buffer_after: +d.buffer_after, price_cents: +d.price_cents, currency: d.currency.toUpperCase(), capacity: +d.capacity,
+      location: d.location, location_detail: d.location_detail, visio_mode: d.visio_mode, visio_url: d.visio_url, min_notice_min: +d.min_notice_min, max_days_ahead: +d.max_days_ahead, step_min: +d.step_min, color: d.color, require_phone: !!d.require_phone, active: !!d.active,
+      resource_ids: [...f.querySelectorAll("[name=res]:checked")].map((x) => +x.value), questions: qs.filter((q) => q.label.trim()) };
+    try { await api(n ? "POST" : "PATCH", n ? "/api/admin/services" : "/api/admin/services/" + s.id, body); toast("Enregistré."); shell(); } catch (e) { toast(e.message, true); return false; }
+  };
+  const acts = [{ label: "Enregistrer", class: "primary", run: save }];
+  if (!n) acts.push({ label: "Supprimer / archiver", class: "danger", run: async () => { if (!confirm("Supprimer ce service ? S'il a des rendez-vous, il sera archivé.")) return false; try { const r = await api("DELETE", "/api/admin/services/" + s.id); toast(r.archived ? "Archivé." : "Supprimé."); shell(); } catch (e) { toast(e.message, true); return false; } } });
+  modal(n ? "Nouveau service" : s.name, f, acts);
+}
+
+/* ---------- agendas, horaires, indisponibilités ---------- */
+async function resourcesPage(el) {
+  const exc = (await api("GET", "/api/admin/exceptions")).items;
+  mount(el, h("div", { class: "bar" }, h("h1", {}, "Agendas et horaires"), h("button", { class: "primary", on: { click: () => resourceEditor() } }, "+ Nouvel agenda")),
+    h("p", { class: "muted" }, "Un agenda est une personne, une salle ou un équipement. Un rendez-vous occupe l'un de ses agendas ; deux services qui partagent un agenda ne se chevauchent jamais."),
+    RESOURCES.map((r) => h("div", { class: "card" }, h("div", { class: "bar" }, h("h2", {}, r.name, " ", h("span", { class: "badge" }, { person: "personne", room: "salle", equipment: "matériel" }[r.kind]), r.active ? null : h("span", { class: "badge cancelled" }, "inactif")), h("button", { on: { click: () => resourceEditor(r) } }, "Modifier")),
+      h("dl", {}, WD_ORDER.map((d) => [h("dt", {}, WD[d]), h("dd", {}, r.availability.filter((a) => a.weekday === d).map((a) => `${a.start}–${a.end}`).join(", ") || h("span", { class: "muted" }, "fermé"))])))),
+    h("div", { class: "card" }, h("div", { class: "bar" }, h("h2", {}, "Indisponibilités (congés, absences)"), h("button", { on: { click: () => excEditor() } }, "+ Bloquer une période")),
+      exc.length ? h("table", {}, h("tbody", {}, exc.map((x) => h("tr", {}, h("td", {}, fmtShortDay(x.start_ts) + " " + fmtTime(x.start_ts) + " → " + fmtShortDay(x.end_ts) + " " + fmtTime(x.end_ts)), h("td", {}, x.reason, h("div", { class: "muted small" }, x.resource_id ? (RESOURCES.find((r) => r.id === x.resource_id) || {}).name : "Tous les agendas")),
+        h("td", { class: "right" }, h("button", { class: "link", on: { click: () => run(async () => { await api("DELETE", "/api/admin/exceptions/" + x.id); resourcesPage(el); }) } }, "Retirer")))))) : h("p", { class: "muted" }, "Aucune période bloquée.")));
+}
+function resourceEditor(r = null) {
+  const n = !r; r = r || { name: "", kind: "person", color: "#0f6b5b", active: true, availability: [{ weekday: 1, start: "09:00", end: "12:00" }, { weekday: 1, start: "14:00", end: "18:00" }] };
+  const av = JSON.parse(JSON.stringify(r.availability));
+  const box = h("div", {});
+  const draw = () => mount(box, WD_ORDER.map((d) => h("div", { class: "hours" }, h("strong", {}, WD[d]), h("div", {}, av.map((a, i) => a.weekday === d ? h("div", { class: "range" }, h("input", { type: "time", value: a.start, on: { change: (e) => a.start = e.target.value } }), "→", h("input", { type: "time", value: a.end, on: { change: (e) => a.end = e.target.value } }), h("button", { class: "link", on: { click: () => { av.splice(i, 1); draw(); } } }, "✕")) : null),
+    h("button", { class: "link", on: { click: () => { av.push({ weekday: d, start: "09:00", end: "17:00" }); draw(); } } }, "+ plage")))));
+  draw();
+  const f = h("form", { on: { submit: (e) => e.preventDefault() } }, h("div", { class: "row" }, field("Nom", inp("name", r.name, { required: true })), field("Type", sel("kind", [["person", "Personne"], ["room", "Salle"], ["equipment", "Matériel"]], r.kind))), chk("active", r.active, "Actif"), h("h3", {}, "Horaires d'ouverture hebdomadaires"), box);
+  const acts = [{ label: "Enregistrer", class: "primary", run: async () => { const d = fd(f); try { const body = { name: d.name, kind: d.kind, active: !!d.active, availability: av }; await api(n ? "POST" : "PATCH", n ? "/api/admin/resources" : "/api/admin/resources/" + r.id, body); toast("Enregistré."); shell(); } catch (e) { toast(e.message, true); return false; } } }];
+  if (!n) acts.push({ label: "Supprimer", class: "danger", run: async () => { if (!confirm("Supprimer cet agenda ?")) return false; try { await api("DELETE", "/api/admin/resources/" + r.id); shell(); } catch (e) { toast(e.message, true); return false; } } });
+  modal(n ? "Nouvel agenda" : r.name, f, acts);
+}
+function excEditor() {
+  const f = h("form", { on: { submit: (e) => e.preventDefault() } }, field("Début", inp("start", "", { type: "datetime-local", required: true })), field("Fin", inp("end", "", { type: "datetime-local", required: true })), field("Agenda", sel("resource_id", [["", "Tous"], ...RESOURCES.map((r) => [r.id, r.name])], "")), field("Motif", inp("reason")));
+  modal("Bloquer une période", f, [{ label: "Bloquer", class: "primary", run: async () => { const d = fd(f); try { const r = await api("POST", "/api/admin/exceptions", { start: fromLocalInput(d.start), end: fromLocalInput(d.end), resource_id: d.resource_id || null, reason: d.reason }); toast(r.conflicts ? `Bloqué — attention : ${r.conflicts} rendez-vous existant(s) sur cette période.` : "Période bloquée.", !!r.conflicts); shell(); } catch (e) { toast(e.message, true); return false; } } }]);
+}
+
+/* ---------- personnalisation ---------- */
+async function settingsPage(el) {
+  const [{ settings: s, env, ical_url }, tpl] = await Promise.all([api("GET", "/api/admin/settings"), api("GET", "/api/admin/templates")]);
+  const f = h("form", { on: { submit: (e) => { e.preventDefault(); run(async () => {
+    const d = fd(f);
+    await api("PUT", "/api/admin/settings", { brand_name: d.brand_name, brand_color: d.brand_color, logo_url: d.logo_url, tagline: d.tagline, tz: d.tz, confirm_text: d.confirm_text, footer: d.footer, legal_url: d.legal_url, notify_email: d.notify_email,
+      vocab: { client: d.v_client, appointment: d.v_appointment, provider: d.v_provider }, reminders: d.reminders.split(",").map((x) => parseInt(x)).filter((x) => x > 0), cancel_limit_hours: +d.cancel_limit_hours, booking_rate_per_hour: +d.rate, max_open_per_email: +d.max_open,
+      jitsi_url: d.jitsi_url, public_enabled: !!d.public_enabled, waitlist_enabled: !!d.waitlist_enabled, show_powered_by: !!d.show_powered_by });
+    toast("Réglages enregistrés."); document.querySelector("link[href='/theme.css']").href = "/theme.css?" + Date.now(); shell();
+  }); } } },
+    h("div", { class: "card" }, h("h2", {}, "Marque"), h("div", { class: "row" }, field("Nom affiché", inp("brand_name", s.brand_name, { placeholder: APPINFO.name })), field("Couleur", inp("brand_color", s.brand_color, { type: "color" }))),
+      field("Logo (URL https)", inp("logo_url", s.logo_url, { type: "url" })), field("Phrase d'accroche", inp("tagline", s.tagline)), field("Texte de confirmation", h("textarea", { name: "confirm_text" }, s.confirm_text)),
+      h("div", { class: "row" }, field("Pied de page", inp("footer", s.footer)), field("Lien des mentions légales", inp("legal_url", s.legal_url, { type: "url" })))),
+    h("div", { class: "card" }, h("h2", {}, "Vocabulaire de votre métier"), h("p", { class: "muted small" }, "Remplace les mots employés dans les pages et les e-mails (client → patient, rendez-vous → consultation…)."),
+      h("div", { class: "row" }, field("Votre client", inp("v_client", s.vocab.client)), field("Un rendez-vous", inp("v_appointment", s.vocab.appointment)), field("Vous", inp("v_provider", s.vocab.provider)))),
+    h("div", { class: "card" }, h("h2", {}, "Fonctionnement"), h("div", { class: "row" }, field("Fuseau horaire", inp("tz", s.tz, { list: "tzs" })), field("Rappels (heures avant, séparées par des virgules)", inp("reminders", s.reminders.join(", "))), field("Annulation libre jusqu'à (h avant, 0 = toujours)", inp("cancel_limit_hours", s.cancel_limit_hours, { type: "number", min: 0 }))),
+      h("datalist", { id: "tzs" }, (Intl.supportedValuesOf ? Intl.supportedValuesOf("timeZone") : []).map((z) => h("option", { value: z }))),
+      h("div", { class: "row" }, field("Réservations max / heure / adresse IP", inp("rate", s.booking_rate_per_hour, { type: "number", min: 1 })), field("Rendez-vous à venir max / e-mail", inp("max_open", s.max_open_per_email, { type: "number", min: 1 })), field("Serveur Jitsi", inp("jitsi_url", s.jitsi_url, { type: "url" }), "meet.jit.si par défaut ; mettez votre instance pour garder les échanges chez vous.")),
+      field("Recevoir une copie de chaque réservation à", inp("notify_email", s.notify_email, { type: "email" })), chk("public_enabled", s.public_enabled, "Réservations en ligne ouvertes"), chk("waitlist_enabled", s.waitlist_enabled, "Liste d'attente proposée aux clients"), chk("show_powered_by", s.show_powered_by, "Afficher « Propulsé par Rdvisio » en bas de la page de réservation")),
+    h("button", { class: "primary" }, "Enregistrer"));
+  const tcards = tpl.items.map((t) => h("div", { class: "card" }, h("strong", {}, t.name), h("p", { class: "muted small" }, t.description), h("p", { class: "small" }, t.services.join(" · ")),
+    h("button", { on: { click: () => { if (confirm(`Ajouter les services du modèle « ${t.name} » ? Vos services existants sont conservés.`)) run(async () => { const r = await api("POST", `/api/admin/templates/${t.id}/apply`, {}); toast(`${r.created} service(s) créé(s).`); shell(); }); } } }, "Appliquer ce modèle")));
+  mount(el, h("h1", {}, "Personnalisation"), f, h("h2", {}, "Modèles métier"), h("div", { class: "grid cols2" }, tcards),
+    h("div", { class: "card" }, h("h2", {}, "État de l'instance"), h("dl", {}, h("dt", {}, "Adresse publique"), h("dd", {}, env.public_url), h("dt", {}, "E-mails (SMTP)"), h("dd", {}, env.smtp ? (env.smtp === "ui" ? "configuré dans l'interface" : "configuré par variable d'environnement") : "non configuré"), h("dt", {}, "SSO (OIDC)"), h("dd", {}, env.oidc || "non configuré"),
+      h("dt", {}, "Serveur MCP"), h("dd", {}, env.mcp ? env.public_url + "/mcp" : "désactivé"), h("dt", {}, "Webhooks"), h("dd", {}, env.webhooks ? "activés" : "désactivés (WEBHOOKS_ENABLED)"), h("dt", {}, "Envoi SIEM"), h("dd", {}, env.siem ? "actif" : "inactif"),
+      h("dt", {}, "Sauvegarde"), h("dd", {}, env.backup_auto ? "quotidienne" + (env.backup_encrypted ? ", chiffrée" : ", non chiffrée (définissez BACKUP_KEY)") : "désactivée"), h("dt", {}, "Conservation"), h("dd", {}, `audit ${env.retention.audit_days} j, adresses IP ${env.retention.ip_days} j`)),
+      h("a", { class: "btn", href: "#email" }, icon("mail"), "Configurer les courriels")),
+    h("div", { class: "card" }, h("h2", {}, "Flux d'agenda (iCalendar)"), h("p", { class: "muted small" }, "Abonnez Google Agenda, Outlook ou Apple Calendar à cette adresse (lecture seule). Elle contient les rendez-vous confirmés des 4 prochains mois, sans nom de client."),
+      ical_url ? h("pre", {}, ical_url) : h("p", { class: "muted" }, "Aucun flux généré."), h("button", { on: { click: () => { if (!ical_url || confirm("Régénérer invalidera l'ancienne adresse. Continuer ?")) run(async () => { await api("POST", "/api/admin/settings/ical", {}); settingsPage(el); }); } } }, ical_url ? "Régénérer l'adresse" : "Générer l'adresse")));
+}
+
+
+/* ---------- courriels (SMTP) ---------- */
+const SMTP_PRESETS = {
+  gmail: { label: "Gmail / Google Workspace", host: "smtp.gmail.com", port: 465, secure: "tls", help: "Utilisez un mot de passe d'application : compte Google → Sécurité → Validation en 2 étapes → Mots de passe des applications. L'identifiant est votre adresse Gmail complète." },
+  resend: { label: "Resend", host: "smtp.resend.com", port: 465, secure: "tls", user: "resend", help: "L'identifiant est « resend », le mot de passe est votre clé API. L'expéditeur doit appartenir à un domaine vérifié chez Resend." },
+  brevo: { label: "Brevo", host: "smtp-relay.brevo.com", port: 587, secure: "starttls", help: "Identifiant et clé SMTP dans Brevo → SMTP et API." },
+  ovh: { label: "OVH / MX Plan", host: "ssl0.ovh.net", port: 465, secure: "tls", help: "Identifiant : l'adresse complète de la boîte ; mot de passe de la boîte." },
+  other: { label: "Autre serveur", host: "", port: 587, secure: "starttls", help: "Port 465 = TLS direct, 587 = STARTTLS. Évitez « aucun » hors réseau de confiance." },
+};
+async function emailPage(el) {
+  const [cur, ob] = await Promise.all([api("GET", "/api/admin/smtp"), api("GET", "/api/admin/outbox")]);
+  const helpBox = h("p", { class: "muted small" }, "Choisissez votre fournisseur pour pré-remplir les champs.");
+  const f = h("form", { on: { submit: (e) => e.preventDefault() } },
+    h("div", { class: "chips-row" }, Object.entries(SMTP_PRESETS).map(([k, p]) => h("button", { type: "button", class: "ghost", style: "border:1px solid var(--line-strong)", on: { click: () => { f.host.value = p.host; f.port.value = p.port; f.secure.value = p.secure; if (p.user) f.user.value = p.user; mount(helpBox, p.help); } } }, p.label))),
+    helpBox,
+    h("div", { class: "row" }, field("Serveur", inp("host", cur.host || "", { required: true, placeholder: "smtp.example.org" })), field("Port", inp("port", cur.port || 465, { type: "number", min: 1, max: 65535 })), field("Sécurité", sel("secure", [["tls", "TLS direct (465)"], ["starttls", "STARTTLS (587)"], ["none", "Aucune (réseau de confiance)"]], cur.secure || "tls"))),
+    h("div", { class: "row" }, field("Identifiant", inp("user", cur.user || "", { autocomplete: "off" })), field("Mot de passe", inp("password", "", { type: "password", autocomplete: "new-password", placeholder: cur.has_password ? "•••••••• (inchangé)" : "" }), "Chiffré (AES-256-GCM) dans la base, jamais réaffiché.")),
+    field("Expéditeur", inp("from", cur.from || "", { placeholder: `${APPINFO.name} <rdv@example.org>` }), "Adresse qui apparaît chez vos clients. Avec Gmail, elle doit être l'adresse du compte."),
+    h("div", { class: "row fit", style: "margin-top:16px" }, h("button", { class: "primary", on: { click: () => run(async () => {
+      const d = fd(f); const r = await api("PUT", "/api/admin/smtp", { host: d.host, port: +d.port, secure: d.secure, user: d.user, password: d.password, from: d.from });
+      APPINFO.smtp = true; toast(r.requeued ? `Enregistré. ${r.requeued} message(s) en attente repartent.` : "Enregistré."); emailPage(el);
+    }) } }, icon("check"), "Enregistrer"), cur.source ? h("button", { on: { click: () => { if (confirm("Retirer cette configuration ? Si une configuration par variable d'environnement existe, elle reprend la main.")) run(async () => { await api("DELETE", "/api/admin/smtp"); emailPage(el); }); } } }, "Retirer") : null));
+  const res = h("div", {});
+  const test = h("form", { class: "row end", on: { submit: (e) => { e.preventDefault(); run(async () => {
+    mount(res, h("p", { class: "muted" }, "Envoi en cours…")); const r = await api("POST", "/api/admin/smtp/test", { to: test.to.value });
+    mount(res, r.ok ? h("div", { class: "notice ok" }, icon("check"), `Message envoyé à ${r.to}. Vérifiez la boîte de réception (et les indésirables).`) : h("div", { class: "notice err" }, icon("alert"), r.error));
+  }); } } }, field("Envoyer un message de test à", inp("to", ME.email, { type: "email", required: true })), h("button", { class: "primary", disabled: !cur.source }, icon("mail"), "Tester"));
+  mount(el, pageHead("Courriels", "Confirmations, rappels et annulations partent par ce serveur SMTP."),
+    h("div", { class: "card" }, h("div", { class: "bar" }, h("h2", {}, "Serveur d'envoi"), cur.source ? h("span", { class: "badge ok" }, icon("check"), cur.source === "ui" ? "Configuré ici" : "Configuré par variable d'environnement") : h("span", { class: "badge pending" }, "Non configuré")), f),
+    h("div", { class: "card" }, h("h2", {}, "Tester"), test, res),
+    h("div", { class: "card" }, h("h2", {}, "File d'envoi"), ob.items.length ? h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, ["Date", "Destinataire", "Objet", "Statut"].map((x) => h("th", {}, x)))), h("tbody", {}, ob.items.slice(0, 15).map((m) => h("tr", {}, h("td", {}, fmtShortDay(m.created_at) + " " + fmtTime(m.created_at)), h("td", {}, m.to_addr), h("td", {}, m.subject), h("td", {}, h("span", { class: "badge " + m.status }, m.status), m.last_error ? h("div", { class: "muted small" }, m.last_error) : null)))))) : h("div", { class: "empty" }, icon("inbox"), h("span", {}, "Aucun message pour l'instant."))));
+}
+
+/* ---------- équipe ---------- */
+async function teamPage(el) {
+  const u = (await api("GET", "/api/admin/users")).items;
+  mount(el, h("div", { class: "bar" }, h("h1", {}, "Équipe"), h("button", { class: "primary", on: { click: () => userEditor() } }, "+ Ajouter un compte")),
+    h("div", { class: "card scroll" }, h("table", {}, h("thead", {}, h("tr", {}, ["Nom", "Rôle", "2FA", "Connexion", "Dernière connexion", ""].map((x) => h("th", {}, x)))), h("tbody", {}, u.map((x) => h("tr", {}, h("td", {}, x.name, h("div", { class: "muted small" }, x.email), x.active ? null : h("span", { class: "badge cancelled" }, "désactivé")), h("td", {}, ROLE[x.role]), h("td", {}, x.totp_enabled ? "✔" : "—"), h("td", {}, x.sso ? "SSO" : "Local"), h("td", {}, x.last_login ? fmtShortDay(x.last_login) : "—"), h("td", { class: "right" }, h("button", { class: "link", on: { click: () => userEditor(x) } }, "Modifier")))))),
+    h("p", { class: "muted small" }, "Propriétaire et administrateur : tout. Équipe : rendez-vous et consultation de la configuration.")));
+}
+function userEditor(u = null) {
+  const n = !u; u = u || { name: "", email: "", role: "staff", active: true };
+  const roles = ME.role === "owner" ? [["staff", "Équipe"], ["admin", "Administrateur"], ["owner", "Propriétaire"]] : [["staff", "Équipe"], ["admin", "Administrateur"]];
+  const f = h("form", { on: { submit: (e) => e.preventDefault() } }, field("Nom", inp("name", u.name, { required: true })), field("E-mail", inp("email", u.email, { type: "email", required: true, disabled: !n })), field("Rôle", sel("role", roles, u.role)), n || !u.sso ? field(n ? "Mot de passe initial" : "Nouveau mot de passe (laisser vide pour conserver)", inp("password", "", { type: "password", autocomplete: "new-password" }), "12 caractères minimum, lettres et chiffres.") : null, n ? null : chk("active", u.active, "Compte actif"));
+  const acts = [{ label: "Enregistrer", class: "primary", run: async () => { const d = fd(f); try { const body = { name: d.name, role: d.role }; if (d.password) body.password = d.password; if (n) { body.email = d.email; await api("POST", "/api/admin/users", body); } else { body.active = !!d.active; await api("PATCH", "/api/admin/users/" + u.id, body); } toast("Enregistré."); shell(); } catch (e) { toast(e.message, true); return false; } } }];
+  if (!n && u.totp_enabled) acts.push({ label: "Réinitialiser la 2FA", run: async () => { try { await api("PATCH", "/api/admin/users/" + u.id, { reset_totp: true }); toast("2FA désactivée."); shell(); } catch (e) { toast(e.message, true); return false; } } });
+  if (!n && u.id !== ME.id) acts.push({ label: "Supprimer", class: "danger", run: async () => { if (!confirm("Supprimer ce compte ?")) return false; try { await api("DELETE", "/api/admin/users/" + u.id); shell(); } catch (e) { toast(e.message, true); return false; } } });
+  modal(n ? "Nouveau compte" : u.name, f, acts);
+}
+function showCodes(codes, after) {
+  const d = modal("Codes de secours", h("div", {}, h("div", { class: "notice warn" }, icon("alert"), "Conservez-les maintenant dans un endroit sûr : ils ne seront plus jamais affichés."), h("pre", { class: "mono", style: "columns:2;font-size:1rem" }, codes.join("\n"))),
+    [{ label: "Copier", run: async () => { await navigator.clipboard.writeText(codes.join("\n")).catch(() => {}); toast("Copiés."); return false; } }]);
+  d.addEventListener("close", after);
+}
+async function accountPage(el) {
+  const pw = h("form", { on: { submit: (e) => { e.preventDefault(); run(async () => { const d = fd(pw); await api("POST", "/api/admin/me/password", { current: d.current, password: d.password }); toast("Mot de passe changé."); pw.reset(); }); } } }, field("Mot de passe actuel", inp("current", "", { type: "password", autocomplete: "current-password", required: true })), field("Nouveau mot de passe", inp("password", "", { type: "password", autocomplete: "new-password", required: true, minLength: 12 })), h("button", { class: "primary" }, "Changer"));
+  const t = h("div", {});
+  const drawT = () => {
+    if (ME.totp_enabled) mount(t, h("p", {}, h("span", { class: "badge ok" }, icon("check"), "Double authentification active")),
+      h("form", { on: { submit: (e) => { e.preventDefault(); run(async () => { const r = await api("POST", "/api/admin/me/totp/recovery", { password: e.target.password.value }); showCodes(r.recovery_codes, drawT); }); } } }, h("h3", {}, "Codes de secours"), h("p", { class: "muted small" }, "8 codes à usage unique, utilisables à la place du code de l'application si vous perdez votre téléphone. Régénérer invalide les anciens."), field("Mot de passe pour confirmer", inp("password", "", { type: "password", required: true })), h("button", {}, icon("repeat"), "Générer de nouveaux codes")),
+      h("h3", { style: "margin-top:18px" }, "Désactiver"), h("form", { on: { submit: (e) => { e.preventDefault(); run(async () => { await api("POST", "/api/admin/me/totp/disable", { password: e.target.password.value }); ME.totp_enabled = false; toast("2FA désactivée."); drawT(); }); } } }, field("Mot de passe pour confirmer", inp("password", "", { type: "password", required: true })), h("button", { class: "danger" }, "Désactiver")));
+    else mount(t, h("p", { class: "muted" }, "Ajoutez une application d'authentification (Aegis, FreeOTP, Google Authenticator…)."), h("button", { on: { click: () => run(async () => {
+      const r = await api("POST", "/api/admin/me/totp/start", {});
+      mount(t, h("p", {}, "Dans votre application, ajoutez un compte par clé et saisissez cette clé :"), h("pre", { class: "mono" }, r.secret), h("p", { class: "small" }, h("a", { href: r.uri }, "Ouvrir dans l'application (otpauth://)")),
+        h("form", { on: { submit: (e) => { e.preventDefault(); run(async () => { const r = await api("POST", "/api/admin/me/totp/enable", { code: e.target.code.value }); ME.totp_enabled = true; toast("2FA activée."); showCodes(r.recovery_codes, drawT); }); } } }, field("Code à 6 chiffres", inp("code", "", { required: true, inputMode: "numeric", maxLength: 6 })), h("button", { class: "primary" }, "Activer")));
+    }) } }, "Activer la double authentification"));
+  };
+  drawT();
+  mount(el, h("h1", {}, "Mon compte"), h("div", { class: "card" }, h("dl", {}, h("dt", {}, "Nom"), h("dd", {}, ME.name), h("dt", {}, "E-mail"), h("dd", {}, ME.email), h("dt", {}, "Rôle"), h("dd", {}, ROLE[ME.role]))),
+    ME.sso ? h("div", { class: "card muted" }, "Compte géré par votre fournisseur d'identité (SSO).") : [h("div", { class: "card" }, h("h2", {}, "Mot de passe"), pw), h("div", { class: "card" }, h("h2", {}, "Double authentification (TOTP)"), t)]);
+}
+
+/* ---------- intégrations ---------- */
+async function integrationsPage(el) {
+  const [tk, wh] = await Promise.all([api("GET", "/api/admin/tokens"), api("GET", "/api/admin/webhooks")]);
+  const mcp = `${APPINFO.public_url}/mcp`;
+  mount(el, h("h1", {}, "Intégrations"),
+    h("div", { class: "card" }, h("div", { class: "bar" }, h("h2", {}, "Jetons d'API"), h("button", { class: "primary", on: { click: tokenEditor } }, "+ Créer un jeton")),
+      h("p", { class: "muted small" }, "Un jeton donne accès à l'API REST (/api/admin/…) et au serveur MCP. Portées : lecture, écriture (rendez-vous), admin (configuration et journal). Un jeton peut être limité à certains services."),
+      tk.items.length ? h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, ["Nom", "Portées", "Dernier usage", "Expire", ""].map((x) => h("th", {}, x)))), h("tbody", {}, tk.items.map((t) => h("tr", {}, h("td", {}, t.name, h("div", { class: "muted small mono" }, t.prefix + "…")), h("td", {}, t.scopes.join(", "), t.service_ids ? h("div", { class: "muted small" }, "limité à " + t.service_ids.length + " service(s)") : null), h("td", {}, t.last_used ? fmtShortDay(t.last_used) : "jamais"), h("td", {}, t.expires_at ? fmtShortDay(t.expires_at) : "—"),
+        h("td", { class: "right" }, t.revoked ? h("span", { class: "badge cancelled" }, "révoqué") : h("button", { class: "link", on: { click: () => { if (confirm("Révoquer ce jeton ?")) run(async () => { await api("DELETE", "/api/admin/tokens/" + t.id); integrationsPage(el); }); } } }, "Révoquer"))))))) : h("p", { class: "muted" }, "Aucun jeton.")),
+    h("div", { class: "card" }, h("h2", {}, "Serveur MCP"), APPINFO.mcp ? [h("p", {}, "Point d'accès : ", h("code", {}, mcp)), h("p", { class: "muted small" }, "Créez un jeton, puis déclarez le serveur dans votre assistant. Exemple :"), h("pre", {}, JSON.stringify({ mcpServers: { rdv: { url: mcp, headers: { Authorization: "Bearer <jeton>" } } } }, null, 2)),
+      h("p", { class: "muted small" }, "Outils : services, créneaux, rendez-vous (lire, créer, déplacer, annuler, statut), statistiques, blocage de période. Aucun e-mail n'est envoyé aux clients tant que l'assistant n'a pas demandé notify=true.")] : h("p", { class: "muted" }, "Désactivé (MCP_ENABLED=false).")),
+    h("div", { class: "card" }, h("div", { class: "bar" }, h("h2", {}, "Webhooks"), wh.enabled ? h("button", { on: { click: webhookEditor } }, "+ Ajouter") : null),
+      wh.enabled ? (wh.items.length ? h("table", {}, h("tbody", {}, wh.items.map((w) => h("tr", {}, h("td", {}, w.url, h("div", { class: "muted small" }, w.events, w.failures ? ` · ${w.failures} échec(s)` : "")), h("td", { class: "right" }, h("button", { class: "link", on: { click: () => run(async () => { await api("POST", `/api/admin/webhooks/${w.id}/test`, {}); toast("Événement de test en file."); }) } }, "Tester"), " ", h("button", { class: "link", on: { click: () => run(async () => { await api("DELETE", "/api/admin/webhooks/" + w.id); integrationsPage(el); }) } }, "Supprimer")))))) : h("p", { class: "muted" }, "Aucun webhook."))
+        : h("p", { class: "muted" }, "Désactivés sur cette instance. Définissez WEBHOOKS_ENABLED=true pour les autoriser. Les cibles privées (réseau local) sont refusées sauf ALLOW_PRIVATE_WEBHOOKS=true.")));
+}
+function tokenEditor() {
+  const f = h("form", { on: { submit: (e) => e.preventDefault() } }, field("Nom (usage)", inp("name", "", { required: true, placeholder: "Assistant IA, site web…" })),
+    h("div", {}, h("label", {}, "Portées"), chk("read", true, "read — lire rendez-vous et configuration"), chk("write", false, "write — créer, déplacer, annuler"), isAdmin() ? chk("admin", false, "admin — configuration et journal d'audit") : null),
+    field("Limiter à des services", h("select", { name: "svc", multiple: true, size: Math.min(6, SERVICES.length || 1) }, SERVICES.map((s) => h("option", { value: s.id }, s.name))), "Aucun sélectionné = tous. Un jeton limité ne peut pas porter la portée admin."), field("Expiration (jours, vide = jamais)", inp("days", "", { type: "number", min: 1 })));
+  modal("Nouveau jeton", f, [{ label: "Créer", class: "primary", run: async (dlg) => { const d = fd(f); const scopes = ["read", "write", "admin"].filter((s) => d[s]); try {
+    const r = await api("POST", "/api/admin/tokens", { name: d.name, scopes, service_ids: [...f.svc.selectedOptions].map((o) => +o.value), expires_days: d.days ? +d.days : undefined });
+    const box = modal("Jeton créé", h("div", {}, notice("Copiez-le maintenant : il ne sera plus jamais affiché.", "ok"), h("pre", { class: "mono" }, r.token)), [{ label: "Copier", run: async () => { await navigator.clipboard.writeText(r.token).catch(() => {}); toast("Copié."); return false; } }]);
+    box.addEventListener("close", () => shell());
+  } catch (e) { toast(e.message, true); return false; } } }]);
+}
+function webhookEditor() {
+  const f = h("form", { on: { submit: (e) => e.preventDefault() } }, field("URL (https)", inp("url", "", { type: "url", required: true })), h("p", { class: "muted small" }, "Tous les événements : booking.created, booking.cancelled, booking.moved, booking.status."));
+  modal("Nouveau webhook", f, [{ label: "Créer", class: "primary", run: async () => { try { const r = await api("POST", "/api/admin/webhooks", { url: f.url.value }); modal("Secret de signature", h("div", {}, notice("Affiché une seule fois.", "ok"), h("pre", { class: "mono" }, r.secret), h("p", { class: "small muted" }, r.note))).addEventListener("close", () => shell()); } catch (e) { toast(e.message, true); return false; } } }]);
+}
+
+/* ---------- journal d'audit ---------- */
+let AF = { action: "", actor: "" };
+async function auditPage(el) {
+  const f = h("form", { class: "row end", on: { submit: (e) => { e.preventDefault(); AF = fd(f); auditPage(el); } } }, field("Action (préfixe)", inp("action", AF.action, { placeholder: "booking., auth., token." })), field("Acteur", inp("actor", AF.actor)), h("button", { class: "primary" }, "Filtrer"));
+  const q = new URLSearchParams({ ...(AF.action && { action: AF.action }), ...(AF.actor && { actor: AF.actor }) });
+  const r = await api("GET", "/api/admin/audit?limit=200&" + q);
+  mount(el, h("div", { class: "bar" }, h("h1", {}, "Journal d'audit"), h("div", { class: "row fit" }, h("a", { class: "btn", href: "/api/admin/audit/export?format=csv&" + q }, "CSV"), h("a", { class: "btn", href: "/api/admin/audit/export?format=json&" + q }, "JSON"))),
+    h("p", { class: "muted small" }, "Chaque connexion, modification et appel d'API est tracé. Conservation : voir Personnalisation › État de l'instance. Les actions faites par jeton ou par assistant IA sont signalées."), h("div", { class: "card" }, f),
+    h("div", { class: "card scroll" }, h("table", {}, h("thead", {}, h("tr", {}, ["Date", "Acteur", "Action", "Cible", "Détail"].map((x) => h("th", {}, x)))), h("tbody", {}, r.items.map((e) => h("tr", {}, h("td", { class: "small" }, fmtShortDay(e.ts) + " " + fmt(e.ts, { hour: "2-digit", minute: "2-digit", second: "2-digit" })), h("td", {}, e.actor_label || e.actor_type, e.via_token ? h("span", { class: "badge", title: "via jeton d'API" }, "jeton") : null, e.ip ? h("div", { class: "muted small" }, e.ip) : null), h("td", { class: "mono" }, e.action), h("td", { class: "small" }, e.target_type ? `${e.target_type} #${e.target_id}` : ""), h("td", { class: "small mono" }, Object.keys(e.detail).length ? JSON.stringify(e.detail) : "")))))));
+}
+boot();

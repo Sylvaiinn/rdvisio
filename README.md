@@ -1,0 +1,105 @@
+# Rdvisio — prise de rendez-vous open-source, auto-hébergeable
+
+Une application de réservation en ligne que chacun installe chez soi en une commande Docker, puis adapte à son métier : services, horaires, vocabulaire, visioconférence, rappels, règles anti-abus. Aucune dépendance externe : Node.js 24 et SQLite embarqué, rien à `npm install`.
+
+## Installation (5 minutes)
+
+```bash
+git clone https://github.com/<vous>/rdvisio.git && cd rdvisio
+cp .env.example .env        # renseigner PUBLIC_URL au minimum
+docker compose up -d --build
+```
+
+Ouvrez `PUBLIC_URL/admin` : l'assistant crée le compte propriétaire. Puis **Personnalisation → Modèles métier** pour partir d'un exemple (conseil, beauté, santé, formation, domicile, association), ou **Services** pour créer les vôtres. La page publique est sur `/book`.
+
+Le conteneur n'écoute par défaut que sur `127.0.0.1:3000` : placez-le derrière un reverse proxy HTTPS (Caddy, nginx, Traefik, HAProxy) et mettez `TRUST_PROXY=1`. Sans HTTPS, les cookies sécurisés et le SSO ne fonctionnent pas.
+
+Caddy, exemple complet :
+
+```
+rdv.example.org {
+    reverse_proxy 127.0.0.1:3000
+}
+```
+
+## Ce que ça fait
+
+| Domaine | Détail |
+|---|---|
+| Réservation | services (durée, marges avant/après, prix affiché, lieu), créneaux calculés dans le fuseau de l'établissement (heure d'été comprise), délai minimal, horizon, questions personnalisées, ateliers à places multiples |
+| Agendas | personnes, salles, matériel ; un service peut puiser dans plusieurs agendas ; indisponibilités par agenda ou globales |
+| Visioconférence | aucune, lien fixe (Zoom, Meet, Teams…) ou salle Jitsi générée par rendez-vous (nom imprévisible, serveur Jitsi au choix) |
+| Client | lien privé par rendez-vous : voir, déplacer, annuler, ajouter à son agenda (.ics), sans compte ; liste d'attente prévenue quand une place se libère |
+| E-mails | confirmation avec .ics, annulation, déplacement, rappels (par défaut J-1 et H-2), copie au professionnel ; **serveur SMTP configurable dans l'interface** (Gmail avec mot de passe d'application, Resend, Brevo, OVH…), mot de passe chiffré, bouton de test |
+| Personnalisation | nom, couleur, logo, accroche, textes, vocabulaire (client → patient…), pied de page, mentions légales, modèles métier |
+| Intégration | page embarquable (`?embed=1`, `EMBED_ORIGINS`), flux iCalendar, API REST, webhooks signés, serveur MCP |
+| Équipe | rôles propriétaire / administrateur / équipe, double authentification TOTP avec codes de secours, SSO OpenID Connect |
+| Interface | agenda hebdomadaire (clic pour créer), tableau de bord, calendrier mensuel côté client, thème clair/sombre automatique, police Geist embarquée (aucune ressource externe) |
+| Exploitation | journal d'audit (CSV, JSON, SIEM, sortie standard), conservation configurable, sauvegarde quotidienne chiffrée, export CSV |
+
+Hors périmètre de cette version : paiement en ligne (le prix est affiché seulement), SMS, QR code d'enrôlement TOTP (clé à saisir), traduction anglaise, synchronisation bidirectionnelle avec Google/Outlook (lecture seule via le flux iCal), multi-établissements, application mobile native.
+
+## Configuration
+
+Tout se règle par variables d'environnement (`.env`) ; voir `.env.example`. Les réglages métier (marque, horaires, rappels…) se font dans l'interface.
+
+| Variable | Rôle |
+|---|---|
+| `PUBLIC_URL` | adresse publique exacte ; détermine cookies, liens d'e-mail et URL de retour SSO |
+| `TRUST_PROXY` | nombre de relais devant l'appli (reverse proxy seul : 1 ; CDN puis reverse proxy : 2) (sinon toutes les IP vues sont celles du proxy et les limites s'appliquent à tout le monde) |
+| `SMTP_URL`, `SMTP_FROM` | envoi d'e-mails (alternative à la page **Courriels** de l'interface, qui prend le pas si elle est renseignée) ; sans SMTP les messages restent en file avec le statut `skipped` et repartent une fois le serveur configuré |
+| `BACKUP_KEY` | phrase de chiffrement des sauvegardes (conservez-la ailleurs) |
+| `OIDC_*` | SSO OpenID Connect (code + PKCE) ; rôles déduits des groupes |
+| `MCP_ENABLED`, `WEBHOOKS_ENABLED`, `ALLOW_PRIVATE_WEBHOOKS` | interrupteurs d'intégration |
+| `AUDIT_STDOUT`, `SIEM_URL`, `SIEM_SECRET`, `AUDIT_RETENTION_DAYS`, `IP_RETENTION_DAYS` | journalisation et conservation |
+| `EMBED_ORIGINS` | sites autorisés à intégrer `/book` dans un iframe |
+| `AUTH_LOCAL` | `false` pour n'accepter que le SSO |
+
+## Sécurité
+
+Le modèle de menace complet est dans [SECURITY.md](SECURITY.md). Points saillants :
+
+- mots de passe scrypt, 12 caractères minimum ; TOTP chiffré au repos, 8 codes de secours hachés à usage unique ; mot de passe SMTP chiffré (AES-256-GCM) ; verrouillage progressif des connexions ;
+- sessions en cookie `HttpOnly` + `SameSite=Lax` (`__Host-` en HTTPS), jeton CSRF et contrôle d'origine sur toute écriture ;
+- CSP stricte sans script ni style en ligne, `X-Frame-Options`, HSTS, `Referrer-Policy: no-referrer` (les liens clients contiennent un secret) ;
+- page de réservation : champ piège, ticket signé HMAC à usage unique avec délai minimal, quotas par IP, par service et par adresse e-mail ;
+- jetons d'API hachés (SHA-256), affichés une seule fois, avec portées `read` / `write` / `admin`, expiration et restriction à des services ; création de jetons, d'utilisateurs : session web uniquement ;
+- webhooks signés `HMAC-SHA256` sur `timestamp.corps`, cibles privées refusées (SSRF), pas de redirection suivie ;
+- SSO rattaché au `sub` du fournisseur, jamais à l'adresse e-mail ;
+- conteneur non root, système de fichiers en lecture seule, capacités retirées, aucune dépendance tierce.
+
+## Serveur MCP
+
+`POST {PUBLIC_URL}/mcp` (JSON-RPC 2.0 sans état, `Authorization: Bearer <jeton>`). Outils : `list_services`, `list_resources`, `find_slots`, `list_bookings`, `get_booking`, `stats` (portée `read`) ; `create_booking`, `move_booking`, `cancel_booking`, `set_booking_status`, `block_period` (portée `write`). Les outils destructifs sont annotés `destructiveHint`. **Aucun e-mail n'est envoyé aux clients sauf `notify: true`**, pour que l'assistant demande confirmation avant de communiquer. Chaque appel d'écriture apparaît dans le journal d'audit avec la mention « jeton ».
+
+```json
+{ "mcpServers": { "rdv": { "url": "https://rdv.example.org/mcp", "headers": { "Authorization": "Bearer rdv_…" } } } }
+```
+
+## API REST
+
+Mêmes routes que l'interface, sous `/api/admin/*`, avec un jeton `Authorization: Bearer rdv_…`. Principales : `GET/POST /api/admin/bookings`, `PATCH /api/admin/bookings/:id` (déplacer, statut, notes), `POST /api/admin/bookings/:id/cancel`, `GET /api/admin/services`, `GET /api/admin/slots`, `GET /api/admin/stats`, `GET /api/admin/audit`. Les dates sont des millisecondes Unix (UTC).
+
+Webhooks : `booking.created`, `booking.cancelled`, `booking.moved`, `booking.status`. En-têtes `x-rdv-event`, `x-rdv-timestamp`, `x-rdv-signature: sha256=…` (HMAC du texte `timestamp.corps` avec le secret du webhook). Relances à 30 s, 2 min, 4,5 min, 8 min puis abandon.
+
+## Exploitation
+
+- **Sauvegarde** : automatique une fois par jour dans `/data/backups` (14 conservées, chiffrée si `BACKUP_KEY`). À la main : `docker compose exec rdv node src/cli.js backup`. Copiez ce dossier **hors de la machine**.
+- **Restauration** : arrêter le service ; `docker compose run --rm rdv node src/cli.js decrypt-backup /data/backups/rdv-….db.enc /data/rdv.db` (ou copier le `.db` en clair) ; supprimer `rdv.db-wal` et `rdv.db-shm` ; redémarrer. Testez-la avant d'en avoir besoin.
+- **Mot de passe perdu** : `echo 'NouveauMotDePasse42' | docker compose exec -T rdv node src/cli.js reset-password moi@example.org` ; double authentification perdue : `… reset-totp moi@example.org`. Accès de secours si le SSO tombe : `create-owner`.
+- **Mise à jour** : `git pull && docker compose up -d --build`. Les migrations de base sont automatiques et ne vont que vers l'avant : sauvegardez avant.
+- **Santé** : `GET /healthz`. Journaux : une ligne JSON par événement sur la sortie standard (`type: http | audit | start | error`).
+
+## Développement
+
+```bash
+node --version      # 22.13 ou plus (node:sqlite)
+npm test            # 29 tests : moteur de créneaux, fuseaux, auth, TOTP, MCP, webhooks, sauvegarde
+DATA_DIR=./data PORT=3000 node src/server.js
+```
+
+Arborescence : `src/` (serveur, un fichier par domaine), `public/` (interfaces, JavaScript sans dépendance ni compilation), `test/`. Pas de framework : l'ensemble tient en quelques milliers de lignes lisibles.
+
+## Licence
+
+AGPL-3.0-or-later. Toute version modifiée proposée en service en ligne doit publier ses sources.

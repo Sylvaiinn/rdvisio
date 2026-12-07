@@ -1,0 +1,38 @@
+"use strict";
+// Assemblage de l'application (utilisable par le serveur, la CLI et les tests).
+const { load } = require("./config");
+const dbm = require("./db");
+const { createRouter, createApp, limiter } = require("./http");
+
+function build(overrides = {}) {
+  const cfg = { ...load(), ...overrides };
+  const db = dbm.open(cfg.dbFile);
+  const app = { cfg, db, limiter: limiter(), hooks: null };
+  app.settings = require("./settings").make(db);
+  app.hooks = require("./hooks").make(app);
+  app.audit = require("./audit").make(db, cfg, { onEvent: (ev) => app.hooks.siem(ev) });
+  app.slots = require("./slots").make(db, app.settings);
+  app.mail = require("./mail").make(app);
+  app.bookings = require("./bookings").make(app);
+  app.auth = require("./auth").make(app);
+  const router = createRouter();
+  require("./routes-public").register(app, router);
+  require("./routes-admin").register(app, router);
+  app.mcp = require("./mcp").make(app);
+  app.mcp.register(router);
+  app.server = createApp(app, router);
+
+  const timers = [];
+  app.start = () => new Promise((res) => {
+    const every = (ms, fn) => { const t = setInterval(() => { Promise.resolve().then(fn).catch((e) => process.stderr.write(JSON.stringify({ type: "job_error", error: String(e.message) }) + "\n")); }, ms); t.unref(); timers.push(t); };
+    every(15000, () => app.mail.flush());
+    every(60000, () => app.mail.reminders());
+    every(20000, () => app.hooks.deliver());
+    every(3600000, () => { app.audit.purge(); app.mail.purge(); app.hooks.purge(); app.limiter.gc(); });
+    if (cfg.backupAuto) every(86400000, () => require("./backup").backup(app));
+    app.server.listen(cfg.port, cfg.host, () => res(app.server.address().port));
+  });
+  app.stop = () => new Promise((res) => { timers.forEach(clearInterval); app.server.close(() => { try { db.close(); } catch {} res(); }); app.server.closeAllConnections && app.server.closeAllConnections(); });
+  return app;
+}
+module.exports = { build };
