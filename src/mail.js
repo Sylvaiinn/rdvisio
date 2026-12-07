@@ -84,7 +84,7 @@ function make(app) {
       client_name: U.clean(b.name, 120), service: U.clean(b.service.name), date: d({ weekday: "long", day: "numeric", month: "long", year: "numeric" }), time: d({ hour: "2-digit", minute: "2-digit" }),
       date_time: when(lang, b.start), duration: I.t(lang, "book.min", { n: b.service.duration_min }), location: b.visio_url || b.service.location_detail || locLabel(lang, b.service.location),
       ref: b.ref, brand: brand(), appointment: v.appointment, appointment_cap: v.appointment_cap, manage_url: "", cancel_url: "", move_url: "", calendar_url: "", visio_url: b.visio_url || "",
-      reason: "", reason_line: "", closure_info: "", confirm_text: L.text("confirm_text", lang), footer: settings.get("footer") || "",
+      reason: "", reason_line: "", closure_info: "", payment_url: "", payment_amount: "", payment_note: "", payment_deadline: "", confirm_text: L.text("confirm_text", lang), footer: settings.get("footer") || "",
       client_time: ct ? I.fmt(lang, b.start, ct, { hour: "2-digit", minute: "2-digit" }) : "", client_tz: ct, timezone: tz, ...extra,
     };
   }
@@ -107,7 +107,11 @@ function make(app) {
     if (o.token) {
       const m = manageUrl(o.token);
       Object.assign(vals, { manage_url: m, cancel_url: m + "?do=cancel", move_url: m + "?do=move", calendar_url: m + "/ics" });
-      if (type === "confirmation" || type === "moved") actions.push({ label: I.t(lang, "mail.action.cancel"), url: vals.cancel_url }, { label: I.t(lang, "mail.action.move"), url: vals.move_url }, { label: I.t(lang, "mail.action.calendar"), url: vals.calendar_url });
+      if (type === "payment_pending") actions.push({ label: I.t(lang, "mail.action.pay"), url: vals.payment_url, primary: true }, { label: I.t(lang, "mail.action.cancel"), url: vals.cancel_url }, { label: I.t(lang, "mail.action.move"), url: vals.move_url });
+      if (type === "confirmation" || type === "moved") {
+        actions.push({ label: I.t(lang, "mail.action.cancel"), url: vals.cancel_url }, { label: I.t(lang, "mail.action.move"), url: vals.move_url });
+        if (!o.unpaid) actions.push({ label: I.t(lang, "mail.action.calendar"), url: vals.calendar_url }); // pas d'agenda tant que non payé
+      }
     }
     const tpl = o.template || template(type, lang, b.service && b.service.id);
     return { lang, ...E.render(tpl, vals, { ...layoutOpts(lang), ...(o.layout ? { layout: o.layout } : {}), detailRows: detailRows(b, lang), actions }) };
@@ -130,9 +134,10 @@ function make(app) {
       send(n, plain(lang, I.t(lang, "mail.staff_new.subject", { appointment: v.appointment, name: b.name }), [`${b.name} <${b.email}> ${b.phone || ""}`.trim()], { rows: detailRows(b, lang), after: [I.t(lang, "mail.staff_notes", { notes: b.notes || "—" })] }), "notification");
     }
   }
-  function bookingCancelled(b, byClient) {
+  function bookingCancelled(b, byClient, { unpaid = false } = {}) {
     const lang = langOf(b), reason = b.cancel_reason || "";
-    send(b.email, compose("cancellation", b, { extra: reason ? { reason, reason_line: I.t(lang, "mail.reason_line", { reason }) } : {} }), "cancellation", { ics: ics(b, "CANCEL") });
+    // réservation jamais payée : le client n'a reçu aucune invitation, donc pas d'annulation d'agenda
+    send(b.email, compose("cancellation", b, { extra: reason ? { reason, reason_line: I.t(lang, "mail.reason_line", { reason }) } : {} }), "cancellation", unpaid ? {} : { ics: ics(b, "CANCEL") });
     const n = settings.get("notify_email");
     if (n && byClient) { const dl = L.defLang(), v = L.vocab(dl); send(n, plain(dl, I.t(dl, "mail.staff_cancel.subject", { name: b.name }), [I.t(dl, "mail.staff_cancel.body", { name: b.name, appointment: v.appointment, date_time: when(dl, b.start) })]), "notification"); }
   }
@@ -141,7 +146,24 @@ function make(app) {
     const lang = langOf(b);
     send(b.email, compose("closure", b, { extra: label ? { closure_info: I.t(lang, "mail.closure_info", { label }) } : {} }), "closure");
   }
-  function bookingMoved(b, token) { send(b.email, compose("moved", b, { token }), "moved", { ics: ics(b) }); }
+  function bookingMoved(b, token, { unpaid = false } = {}) {
+    if (unpaid) return send(b.email, compose("moved", withoutVisio(b), { token, unpaid: true }), "moved");
+    send(b.email, compose("moved", b, { token }), "moved", { ics: ics(b) });
+  }
+  const withoutVisio = (b) => ({ ...b, visio_url: "" });
+  /** Valeurs des jetons de paiement pour une réservation en attente (instruction : texte du service, sinon texte par défaut). */
+  function paymentExtra(b, lang) {
+    const sv = app.bookings.getService(b.service.id), cv = app.payment.clientView(b, sv);
+    if (!cv) return {};
+    const amount = money(lang, cv.amount_cents, cv.currency) + (cv.amount_cents > 0 ? " (" + I.t(lang, cv.is_deposit ? "pay.kind_deposit" : "pay.kind_full") + ")" : "");
+    return { payment_url: cv.url, payment_amount: cv.amount_cents > 0 ? amount : "—", payment_note: cv.note || I.t(lang, "pay.default_note"),
+      payment_deadline: cv.expires_at ? I.t(lang, "mail.pay.deadline", { until: when(lang, cv.expires_at) }) : "" };
+  }
+  /** Réservation créée sur un service à paiement par lien : pas de confirmation ni d'ICS avant le paiement. */
+  function bookingPending(b, token) {
+    const lang = langOf(b);
+    send(b.email, compose("payment_pending", withoutVisio(b), { token, extra: paymentExtra(b, lang) }), "payment_pending");
+  }
   /** Courriels de liste d'attente (modèle HTML via plain()) : chacun porte le lien de désinscription. kind = joined | offered | expired. */
   function waitlistMail(w, service, kind, x = {}) {
     const lang = L.pick(w.lang), tz = settings.get("tz");
@@ -168,6 +190,7 @@ function make(app) {
     const hoursOf = new Map();
     for (const sv of services.values()) hoursOf.set(sv.id, [...P.reminderHours(sv, settings)].sort((x, y) => y - x));
     const maxH = Math.max(0, ...[...hoursOf.values()].flat());
+    // rappels : seulement les réservations confirmées (donc payées quand le paiement est actif)
     const rows = db.prepare("SELECT * FROM bookings WHERE status='confirmed' AND start_ts > ? AND start_ts <= ?").all(now, now + maxH * 3600000);
     const sent = db.prepare("SELECT 1 FROM reminders_sent WHERE booking_id=? AND hours=?");
     for (const raw of rows) {
@@ -200,6 +223,6 @@ function make(app) {
   }
   function purge() { db.prepare("DELETE FROM outbox WHERE created_at < ?").run(Date.now() - 30 * 864e5); }
 
-  return { smtpConfig, requeueSkipped: () => db.prepare("UPDATE outbox SET status='pending', last_error=NULL WHERE status='skipped' AND created_at > ?").run(Date.now() - 3 * 864e5).changes, compose, plain, template, values, detailRows, layoutOpts, bookingConfirmation, bookingCancelled, bookingMoved, bookingClosureNotice, notifyWaitlist, waitlistMail, reminders, flush, ics, icsFeed, queue, purge, pending: () => num(db.prepare("SELECT COUNT(*) c FROM outbox WHERE status='pending'").get().c) };
+  return { smtpConfig, requeueSkipped: () => db.prepare("UPDATE outbox SET status='pending', last_error=NULL WHERE status='skipped' AND created_at > ?").run(Date.now() - 3 * 864e5).changes, compose, plain, template, values, detailRows, layoutOpts, bookingConfirmation, bookingPending, paymentExtra, bookingCancelled, bookingMoved, bookingClosureNotice, notifyWaitlist, waitlistMail, reminders, flush, ics, icsFeed, queue, purge, pending: () => num(db.prepare("SELECT COUNT(*) c FROM outbox WHERE status='pending'").get().c) };
 }
 module.exports = { make };

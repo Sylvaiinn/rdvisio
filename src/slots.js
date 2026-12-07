@@ -16,7 +16,7 @@ function make(db, settings) {
     if (!settings.get("busy_enabled")) return exc;
     try { return exc.concat(qExt.all(lo, hi)); } catch { return exc; }
   }
-  const qBook = db.prepare("SELECT b.id,b.service_id,b.resource_id,b.seats,b.start_ts,b.end_ts,b.block_start,b.block_end,(SELECT group_concat(resource_id) FROM booking_resources WHERE booking_id=b.id) rids FROM bookings b WHERE b.status='confirmed' AND b.block_end > ? AND b.block_start < ?");
+  const qBook = db.prepare("SELECT b.id,b.service_id,b.resource_id,b.seats,b.start_ts,b.end_ts,b.block_start,b.block_end,(SELECT group_concat(resource_id) FROM booking_resources WHERE booking_id=b.id) rids FROM bookings b WHERE (b.status='confirmed' OR (b.status='pending_payment' AND (b.payment_expires_at IS NULL OR b.payment_expires_at > ?))) AND b.block_end > ? AND b.block_start < ?");
   // places retenues pour un inscrit de la liste d'attente (mode « premier inscrit ») : elles ne sont plus libres pour les autres
   const qHold = db.prepare("SELECT id,service_id,seats,slot_start,slot_end,block_start,block_end,hold_resources FROM waitlist WHERE status='offered' AND expires_at IS NOT NULL AND expires_at > ? AND slot_start IS NOT NULL AND block_end > ? AND block_start < ?");
 
@@ -32,7 +32,7 @@ function make(db, settings) {
 
   /** Réservations confirmées + places retenues qui touchent [lo, hi[. Chaque entrée a `rids` (toutes les ressources bloquées) et `seats`. */
   function loadBooks(lo, hi, opts, now) {
-    const books = qBook.all(lo, hi).filter((b) => opts.ignoreBooking !== b.id).map((b) => ({ ...b, seats: b.seats || 1, rids: b.rids ? String(b.rids).split(",").map(Number) : b.resource_id != null ? [b.resource_id] : [] }));
+    const books = qBook.all(Date.now(), lo, hi).filter((b) => opts.ignoreBooking !== b.id).map((b) => ({ ...b, seats: b.seats || 1, rids: b.rids ? String(b.rids).split(",").map(Number) : b.resource_id != null ? [b.resource_id] : [] }));
     for (const h of qHold.all(now, lo, hi)) {
       if (opts.ignoreHold === h.id) continue;
       books.push({ id: -h.id, service_id: h.service_id, start_ts: h.slot_start, end_ts: h.slot_end, block_start: h.block_start, block_end: h.block_end, seats: h.seats || 1, rids: JSON.parse(h.hold_resources || "[]"), hold: true });

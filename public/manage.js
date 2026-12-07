@@ -12,7 +12,7 @@ async function load() {
   I18N.setVocab(D.vocab); setTz(D.tz); document.title = D.name;
   render();
   // liens des boutons du courriel : ?do=cancel | ?do=move
-  if (!acted && D.booking.status === "confirmed" && D.booking.can_modify) {
+  if (!acted && D.booking.can_modify) {
     acted = true;
     if (qs.get("do") === "move") { pickFrom = todayKey(); pickDay = null; showSlots(); } else if (qs.get("do") === "cancel") cancel();
   }
@@ -20,18 +20,18 @@ async function load() {
 async function relang() { D = await api("GET", `/api/public/bookings/${token}`); I18N.setVocab(D.vocab); render(); }
 const row = (ic, t0, sub) => h("div", { class: "r" }, icon(ic), h("div", {}, h("b", {}, t0), sub ? h("span", {}, sub) : null));
 function render() {
-  const b = D.booking, ok = b.status === "confirmed", gone = b.status === "cancelled";
+  const b = D.booking, ok = b.status === "confirmed", pend = b.status === "pending_payment", gone = b.status === "cancelled";
   mount(root, h("div", { class: "shell" }, h("header", { class: "topbar" }, h("div", { class: "badge-logo" }, initial(D.name)), h("div", {}, h("h1", {}, D.name)), h("div", { class: "grow" }), I18N.picker(relang)),
     h("div", { class: "ticket" },
       h("div", { class: "top" }, h("div", { class: "okmark" + (gone ? " bad" : "") }, icon(gone ? "x" : "check")), h("h2", {}, t("manage.title")),
         h("p", {}, h("span", { class: "badge " + b.status }, STATUS[b.status] || b.status))),
       h("div", { class: "perf" }),
-      h("div", { class: "body" }, h("div", { class: "rows" },
+      h("div", { class: "body" }, payBlock(b), h("div", { class: "rows" },
         row("sparkles", b.service.name, t("book.min", { n: b.service.duration_min }) + (b.seats > 1 ? " · " + t("book.seats_n", { n: b.seats }) : "")), row("calendar", fmtFull(b.start), b.client_tz && b.client_tz !== D.tz ? t("book.my_time", { time: fmt(b.start, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }, b.client_tz), tz: b.client_tz.replace(/_/g, " ") }) : null), row(LOCICON[b.service.location] || "pin", LOC[b.service.location], b.service.location_detail),
         b.visio_url && ok ? row("video", t("done.visio"), h("a", { href: b.visio_url, rel: "noopener noreferrer" }, t("done.join"))) : null, row("user", b.name), row("key", t("done.ref"), h("span", { class: "ref" }, b.ref))),
-        ok ? h("div", { class: "acts" }, h("a", { class: "btn", href: `/booking/${token}/ics` }, icon("download"), t("done.calendar")),
+        ok || pend ? h("div", { class: "acts" }, ok ? h("a", { class: "btn", href: `/booking/${token}/ics` }, icon("download"), t("done.calendar")) : null,
           b.can_modify ? [h("button", { on: { click: () => { pickFrom = todayKey(); pickDay = null; showSlots(); } } }, icon("repeat"), t("manage.move")), h("button", { class: "danger", on: { click: cancel } }, icon("x"), t("manage.cancel"))] : null) : null,
-        ok && !b.can_modify && b.start > Date.now() ? h("p", { class: "muted small", style: "margin-top:14px" }, t("manage.locked", { n: b.cancel_limit_hours })) : null,
+        (ok || pend) && !b.can_modify && b.start > Date.now() ? h("p", { class: "muted small", style: "margin-top:14px" }, t("manage.locked", { n: b.cancel_limit_hours })) : null,
         D.self_erase ? h("p", { class: "muted small", style: "margin-top:18px" }, h("button", { class: "link", on: { click: erase } }, t("manage.erase"))) : null,
         h("div", { id: "mv" })))));
 }

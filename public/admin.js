@@ -212,7 +212,7 @@ async function bookingsPage(el) {
   if (!BF.from) { BF.from = todayKey(); BF.to = addDaysKey(todayKey(), 30); }
   const f = h("form", { class: "row end", on: { submit: (e) => { e.preventDefault(); BF = { ...fd(f) }; bookingsPage(el); } } },
     field("Du", inp("from", BF.from, { type: "date" })), field("Au", inp("to", BF.to, { type: "date" })),
-    field("Statut", sel("status", [["", "Tous"], ["confirmed", "Confirmés"], ["done", "Terminés"], ["noshow", "Absents"], ["cancelled", "Annulés"]], BF.status)), field("Recherche", inp("q", BF.q, { placeholder: "Nom, e-mail, référence" })), h("button", { class: "primary" }, "Filtrer"));
+    field("Statut", sel("status", [["", "Tous"], ["confirmed", "Confirmés"], ["pending_payment", "En attente de paiement"], ["done", "Terminés"], ["noshow", "Absents"], ["cancelled", "Annulés"]], BF.status)), field("Recherche", inp("q", BF.q, { placeholder: "Nom, e-mail, référence" })), h("button", { class: "primary" }, "Filtrer"));
   const [fy, fm, fdd] = BF.from.split("-").map(Number), [ty, tm, td] = BF.to.split("-").map(Number);
   const q = new URLSearchParams({ from: zoned(fy, fm, fdd, 0, 0), to: zoned(ty, tm, td + 1, 0, 0), limit: 500, order: BF.status === "cancelled" || BF.status === "done" ? "desc" : "asc" });
   if (BF.status) q.set("status", BF.status); if (BF.q) q.set("q", BF.q);
@@ -246,12 +246,14 @@ async function bookingDetail(id) {
   const act = (label, fn, cls) => ({ label, class: cls, run: async () => { try { await fn(); toast("Mis à jour."); again(); } catch (e) { toast(e.message, true); return false; } } });
   const actions = [];
   if (b.status === "confirmed") actions.push(act("Terminé", () => api("PATCH", "/api/admin/bookings/" + id, { status: "done" })), act("Absent", () => api("PATCH", "/api/admin/bookings/" + id, { status: "noshow" })), { label: "Déplacer", run: () => { moveDialog(b); } }, { label: "Annuler le RDV", class: "danger", run: () => { cancelDialog(b); } });
+  else if (b.status === "pending_payment") actions.push({ label: "Marquer comme payé", class: "primary", run: async () => { if (!confirm("Confirmer la réception du paiement ? Le client recevra la confirmation définitive.")) return false; try { await api("POST", `/api/admin/bookings/${id}/paid`, {}); toast("Marqué comme payé : confirmation envoyée."); again(); } catch (e) { toast(e.message, true); return false; } } }, { label: "Déplacer", run: () => { moveDialog(b); } }, { label: "Annuler le RDV", class: "danger", run: () => { cancelDialog(b); } });
   else if (b.status !== "cancelled") actions.push(act("Rétablir", () => api("PATCH", "/api/admin/bookings/" + id, { status: "confirmed" })));
   const notes = h("textarea", { name: "notes" }, b.notes);
   actions.push(act("Enregistrer les notes", () => api("PATCH", "/api/admin/bookings/" + id, { notes: notes.value })));
   modal(`${b.name} — ${b.ref}`, h("div", {}, h("p", {}, statusBadge(b.status)), h("dl", {}, h("dt", {}, "Date"), h("dd", {}, fmtFull(b.start)), h("dt", {}, "Service"), h("dd", {}, b.service.name + ` (${b.service.duration_min} min)`),
     b.seats > 1 ? [h("dt", {}, "Places"), h("dd", {}, `${b.seats}` + (b.service.price_cents ? ` — total ${money(b.total_cents, b.service.currency)}` : ""))] : null,
     h("dt", {}, "E-mail"), h("dd", {}, h("a", { href: "mailto:" + b.email }, b.email)), h("dt", {}, "Téléphone"), h("dd", {}, b.phone || "—"), h("dt", {}, "Origine"), h("dd", {}, b.source),
+    b.status === "pending_payment" ? [h("dt", {}, "Paiement"), h("dd", {}, b.payment_expires_at ? "Créneau libéré automatiquement le " + fmtShortDay(b.payment_expires_at) + " " + fmtTime(b.payment_expires_at) : "Sans expiration")] : b.paid_at ? [h("dt", {}, "Payé le"), h("dd", {}, fmtShortDay(b.paid_at) + " " + fmtTime(b.paid_at))] : null,
     b.visio_url ? [h("dt", {}, "Visio"), h("dd", {}, h("a", { href: b.visio_url, target: "_blank", rel: "noopener noreferrer" }, "Ouvrir la salle"))] : null,
     answers.map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)]), b.cancel_reason ? [h("dt", {}, "Motif d'annulation"), h("dd", {}, b.cancel_reason)] : null), field("Notes internes", notes)), actions);
 }
@@ -284,7 +286,7 @@ async function servicesPage(el) {
 }
 async function serviceEditor(s = null) {
   let G = null; try { G = (await api("GET", "/api/admin/settings")).settings; } catch {}
-  const n = !s; s = s || { name: "", description: "", duration_min: 30, buffer_before: 0, buffer_after: 0, price_cents: 0, currency: "EUR", location: "onsite", location_detail: "", visio_mode: "none", visio_url: "", capacity: 1, max_seats: 1, require_all_resources: false, min_notice_min: 120, max_days_ahead: 60, step_min: 0, active: true, require_phone: false, color: "#5b4cf5", questions: [], resource_ids: [] };
+  const n = !s; s = s || { name: "", description: "", duration_min: 30, buffer_before: 0, buffer_after: 0, price_cents: 0, currency: "EUR", location: "onsite", location_detail: "", visio_mode: "none", visio_url: "", capacity: 1, max_seats: 1, require_all_resources: false, min_notice_min: 120, max_days_ahead: 60, step_min: 0, active: true, require_phone: false, color: "#5b4cf5", questions: [], resource_ids: [], payment_url: "", payment_note: "", deposit_cents: 0 };
   const qBox = h("div", {}); let qs = JSON.parse(JSON.stringify(s.questions));
   const drawQ = () => mount(qBox, qs.map((q, i) => h("div", { class: "row", style: "margin-bottom:6px" }, h("input", { value: q.label, placeholder: "Question", on: { input: (e) => q.label = e.target.value } }),
     h("select", { on: { change: (e) => { q.type = e.target.value; drawQ(); } } }, [["text", "Texte court"], ["textarea", "Texte long"], ["select", "Liste"]].map(([v, l]) => h("option", { value: v, selected: q.type === v }, l))),
@@ -294,10 +296,13 @@ async function serviceEditor(s = null) {
   drawQ();
   const f = h("form", { on: { submit: (e) => e.preventDefault() } }, field("Nom du service", inp("name", s.name, { required: true, maxLength: 100 })), field("Description", h("textarea", { name: "description" }, s.description)),
     h("div", { class: "row" }, field("Durée (min)", inp("duration_min", s.duration_min, { type: "number", min: 5, max: 720 })), field("Marge avant (min)", inp("buffer_before", s.buffer_before, { type: "number", min: 0 })), field("Marge après (min)", inp("buffer_after", s.buffer_after, { type: "number", min: 0 }))),
-    h("div", { class: "row" }, field("Prix (en centimes)", inp("price_cents", s.price_cents, { type: "number", min: 0 }), "0 = gratuit. Information affichée, aucun paiement en ligne dans cette version."), field("Devise", inp("currency", s.currency, { maxLength: 3 })), field("Places par créneau", inp("capacity", s.capacity, { type: "number", min: 1 }), ">1 = atelier collectif"), field("Places max par réservation", inp("max_seats", s.max_seats ?? 1, { type: "number", min: 1 }), "1 = une place par réservation (défaut). Le prix total = prix × places.")),
+    h("div", { class: "row" }, field("Prix (en centimes)", inp("price_cents", s.price_cents, { type: "number", min: 0 }), "0 = gratuit. Information affichée. L'application ne traite aucun paiement (voir « Paiement par lien externe » ci-dessous)."), field("Devise", inp("currency", s.currency, { maxLength: 3 })), field("Places par créneau", inp("capacity", s.capacity, { type: "number", min: 1 }), ">1 = atelier collectif"), field("Places max par réservation", inp("max_seats", s.max_seats ?? 1, { type: "number", min: 1 }), "1 = une place par réservation (défaut). Le prix total = prix × places.")),
     h("div", { class: "row" }, field("Lieu", sel("location", Object.entries(LOC), s.location)), field("Précision du lieu", inp("location_detail", s.location_detail, { placeholder: "Adresse, consigne…" }))),
     h("div", { class: "row" }, field("Visioconférence", sel("visio_mode", [["none", "Aucune"], ["jitsi", "Salle Jitsi générée automatiquement"], ["link", "Lien fixe (Zoom, Meet, Teams…)"]], s.visio_mode)), field("Lien fixe (https)", inp("visio_url", s.visio_url, { type: "url" }))),
     h("div", { class: "row" }, field("Délai minimal (min)", inp("min_notice_min", s.min_notice_min, { type: "number", min: 0 }), "Utilisé si le champ « Prévenance » ci-dessous est vide."), field("Réservable jusqu'à (jours)", inp("max_days_ahead", s.max_days_ahead, { type: "number", min: 1 })), field("Pas des créneaux (min)", inp("step_min", s.step_min, { type: "number", min: 0 }), "0 = durée du service")),
+    h("h3", {}, "Paiement par lien externe"), h("p", { class: "muted small" }, "Actif seulement si « Paiement par lien externe » est activé dans les réglages. L'application ne contient aucun code de fournisseur : collez ici le lien (Stripe, Mollie, PayPal, page de virement…)."),
+    h("div", { class: "row" }, field("Lien de paiement (https ; vide = pas de paiement)", inp("payment_url", s.payment_url || "", { type: "url", placeholder: "https://…" })), field("Acompte (en centimes)", inp("deposit_cents", s.deposit_cents || 0, { type: "number", min: 0 }), "0 = prix complet. Informatif : montré au client, jamais contrôlé.")),
+    field("Instruction affichée au client", h("textarea", { name: "payment_note", maxLength: 1000, placeholder: "Texte par défaut si vide" }, s.payment_note || "")),
     h("h3", {}, "Politiques propres à ce service"), h("p", { class: "muted small" }, "Laissez vide pour appliquer le réglage global" + (G ? ` (annulation : ${G.cancel_limit_hours ? G.cancel_limit_hours + " h" : "aucune limite"} ; rappels : ${G.reminders.join(", ") || "aucun"} h)` : "") + "."),
     h("div", { class: "row" }, field("Annulation / report possibles jusqu'à (h avant)", inp("cancel_limit_hours", s.cancel_limit_hours ?? "", { type: "number", min: 0, max: 720, placeholder: "global" }), "0 = toujours possible."), field("Rappels (h avant, séparés par des virgules)", inp("reminder_hours", (s.reminder_hours || []).join(", "), { placeholder: "global" })), field("Prévenance minimale (h)", inp("min_notice_hours", s.min_notice_hours ?? "", { type: "number", min: 0, max: 720, placeholder: "délai minimal ci-dessus" }), "Refuse toute réservation à moins de N heures.")),
     h("details", {}, h("summary", {}, t("am.svc_reminder")), h("p", { class: "muted small" }, t("am.svc_reminder_hint")), I18N.langs.map((l) => h("div", {}, h("h4", {}, l.name),
@@ -308,7 +313,7 @@ async function serviceEditor(s = null) {
     h("h3", {}, "Questions avant le rendez-vous"), qBox);
   const save = async () => {
     const d = fd(f); const body = { name: d.name, description: d.description, duration_min: +d.duration_min, buffer_before: +d.buffer_before, buffer_after: +d.buffer_after, price_cents: +d.price_cents, currency: d.currency.toUpperCase(), capacity: +d.capacity, max_seats: +d.max_seats || 1, require_all_resources: !!d.require_all_resources,
-      location: d.location, location_detail: d.location_detail, visio_mode: d.visio_mode, visio_url: d.visio_url, min_notice_min: +d.min_notice_min, cancel_limit_hours: d.cancel_limit_hours === "" ? null : +d.cancel_limit_hours, min_notice_hours: d.min_notice_hours === "" ? null : +d.min_notice_hours, reminder_hours: d.reminder_hours, max_days_ahead: +d.max_days_ahead, step_min: +d.step_min, color: d.color, require_phone: !!d.require_phone, active: !!d.active,
+      location: d.location, location_detail: d.location_detail, visio_mode: d.visio_mode, visio_url: d.visio_url, min_notice_min: +d.min_notice_min, cancel_limit_hours: d.cancel_limit_hours === "" ? null : +d.cancel_limit_hours, min_notice_hours: d.min_notice_hours === "" ? null : +d.min_notice_hours, reminder_hours: d.reminder_hours, max_days_ahead: +d.max_days_ahead, step_min: +d.step_min, color: d.color, require_phone: !!d.require_phone, active: !!d.active, payment_url: d.payment_url.trim(), payment_note: d.payment_note, deposit_cents: +d.deposit_cents || 0,
       reminder_tpl: Object.fromEntries(I18N.langs.map((l) => [l.code, { subject: d["rt_subject_" + l.code] || "", body: d["rt_body_" + l.code] || "" }])), resource_ids: [...f.querySelectorAll("[name=res]:checked")].map((x) => +x.value), questions: qs.filter((q) => q.label.trim()) };
     try { await api(n ? "POST" : "PATCH", n ? "/api/admin/services" : "/api/admin/services/" + s.id, body); toast("Enregistré."); shell(); } catch (e) { toast(e.message, true); return false; }
   };
@@ -430,13 +435,24 @@ function excEditor() {
 }
 
 /* ---------- personnalisation ---------- */
+function payWebhookBox(pay) {
+  const box = h("div", { style: "margin-top:12px" });
+  const draw = (p, secret) => mount(box, h("h3", {}, "Webhook de confirmation (facultatif)"),
+    h("p", { class: "muted small" }, "Permet à votre prestataire (ou un automate) de confirmer un paiement : POST " + p.webhook.url + " avec le corps JSON {\"ref\":\"<référence>\"}, l'en-tête X-Payment-Timestamp (secondes Unix) et X-Payment-Signature = HMAC-SHA256 hexadécimal de « <timestamp>.<corps brut> » avec le secret partagé. Tolérance 5 min, chaque signature n'est acceptée qu'une fois. Désactivé tant qu'aucun secret n'est généré."),
+    secret ? h("div", { class: "notice" }, h("div", {}, h("strong", {}, "Secret (affiché une seule fois, copiez-le maintenant) :"), h("div", { class: "mono", style: "word-break:break-all;margin-top:6px" }, secret))) : null,
+    h("p", {}, h("span", { class: "badge " + (p.webhook.active ? "confirmed" : "cancelled") }, p.webhook.configured ? (p.webhook.active ? "Actif" : "Secret généré (paiement désactivé)") : "Désactivé")),
+    h("div", { class: "row fit" }, h("button", { type: "button", on: { click: async () => { if (p.webhook.configured && !confirm("Régénérer le secret ? L'ancien cesse de fonctionner immédiatement.")) return; try { const r = await api("POST", "/api/admin/payment/secret", {}); draw(r, r.secret); } catch (e) { toast(e.message, true); } } } }, p.webhook.configured ? "Régénérer le secret" : "Générer un secret"),
+      p.webhook.configured ? h("button", { type: "button", class: "danger", on: { click: async () => { if (!confirm("Désactiver le webhook ?")) return; try { draw(await api("DELETE", "/api/admin/payment/secret")); } catch (e) { toast(e.message, true); } } } }, "Désactiver le webhook") : null));
+  draw(pay);
+  return box;
+}
 async function settingsPage(el) {
-  const [{ settings: s, env, ical_url }, tpl, loc] = await Promise.all([api("GET", "/api/admin/settings"), api("GET", "/api/admin/templates"), api("GET", "/api/admin/locales")]);
+  const [{ settings: s, env, ical_url }, tpl, loc, pay] = await Promise.all([api("GET", "/api/admin/settings"), api("GET", "/api/admin/templates"), api("GET", "/api/admin/locales"), api("GET", "/api/admin/payment")]);
   const f = h("form", { on: { submit: (e) => { e.preventDefault(); run(async () => {
     const d = fd(f);
     await api("PUT", "/api/admin/settings", { brand_name: d.brand_name, brand_color: d.brand_color, logo_url: d.logo_url, tagline: d.tagline, tz: d.tz, locale: d.locale, confirm_text: d.confirm_text, footer: d.footer, legal_url: d.legal_url, notify_email: d.notify_email,
       vocab: { client: d.v_client, appointment: d.v_appointment, provider: d.v_provider }, reminders: d.reminders.split(",").map((x) => parseInt(x)).filter((x) => x > 0), cancel_limit_hours: +d.cancel_limit_hours, booking_rate_per_hour: +d.rate, max_open_per_email: +d.max_open,
-      jitsi_url: d.jitsi_url, public_enabled: !!d.public_enabled, waitlist_enabled: !!d.waitlist_enabled, waitlist_mode: d.waitlist_mode, waitlist_hold_hours: +d.waitlist_hold_hours || 24, show_powered_by: !!d.show_powered_by });
+      jitsi_url: d.jitsi_url, public_enabled: !!d.public_enabled, waitlist_enabled: !!d.waitlist_enabled, waitlist_mode: d.waitlist_mode, waitlist_hold_hours: +d.waitlist_hold_hours || 24, show_powered_by: !!d.show_powered_by, payment_enabled: !!d.payment_enabled, payment_expiry_min: Math.max(0, +d.payment_expiry_min || 0) });
     toast("Réglages enregistrés."); document.querySelector("link[href='/theme.css']").href = "/theme.css?" + Date.now(); shell();
   }); } } },
     h("div", { class: "card" }, h("h2", {}, "Marque"), h("div", { class: "row" }, field("Nom affiché", inp("brand_name", s.brand_name, { placeholder: APPINFO.name })), field("Couleur", inp("brand_color", s.brand_color, { type: "color" }))),
@@ -449,6 +465,11 @@ async function settingsPage(el) {
       h("div", { class: "row" }, field("Réservations max / heure / adresse IP", inp("rate", s.booking_rate_per_hour, { type: "number", min: 1 })), field("Rendez-vous à venir max / e-mail", inp("max_open", s.max_open_per_email, { type: "number", min: 1 })), field("Serveur Jitsi", inp("jitsi_url", s.jitsi_url, { type: "url" }), "meet.jit.si par défaut ; mettez votre instance pour garder les échanges chez vous.")),
       field("Recevoir une copie de chaque réservation à", inp("notify_email", s.notify_email, { type: "email" })), chk("public_enabled", s.public_enabled, "Réservations en ligne ouvertes"), chk("waitlist_enabled", s.waitlist_enabled, "Liste d'attente proposée aux clients"),
       h("div", { class: "row" }, field("Attribution d'une place libérée", sel("waitlist_mode", [["all", "Tous les inscrits sont prévenus (le premier qui réserve l'obtient)"], ["first", "Premier inscrit d'abord (place retenue pour lui)"]], s.waitlist_mode)), field("Durée de maintien (heures)", inp("waitlist_hold_hours", s.waitlist_hold_hours, { type: "number", min: 1, max: 720 }), "Mode « premier inscrit » : passé ce délai, la place est proposée au suivant.")), chk("show_powered_by", s.show_powered_by, "Afficher « Propulsé par Rdvisio » en bas de la page de réservation")),
+    h("div", { class: "card" }, h("h2", {}, "Paiement par lien externe"),
+      h("p", { class: "muted small" }, "Désactivé par défaut. L'application ne contient aucune clé ni code de fournisseur de paiement et ne traite aucun paiement : le client reçoit le lien que vous avez saisi pour chaque service, et la réservation reste « en attente de paiement » jusqu'à ce que vous la marquiez payée (fiche de la réservation) ou qu'un webhook signé le fasse."),
+      chk("payment_enabled", s.payment_enabled, "Activer le paiement par lien externe (services dont un lien est renseigné)"),
+      field("Délai avant libération du créneau (minutes, 0 = jamais)", inp("payment_expiry_min", s.payment_expiry_min, { type: "number", min: 0, max: 10080 }), "Une réservation non payée dans ce délai est annulée et son créneau est proposé à la liste d'attente."),
+      payWebhookBox(pay)),
     h("button", { class: "primary" }, "Enregistrer"));
   const tcards = tpl.items.map((t) => h("div", { class: "card" }, h("strong", {}, t.name), h("p", { class: "muted small" }, t.description), h("p", { class: "small" }, t.services.join(" · ")),
     h("button", { on: { click: () => { if (confirm(`Ajouter les services du modèle « ${t.name} » ? Vos services existants sont conservés.`)) run(async () => { const r = await api("POST", `/api/admin/templates/${t.id}/apply`, {}); toast(`${r.created} service(s) créé(s).`); shell(); }); } } }, "Appliquer ce modèle")));

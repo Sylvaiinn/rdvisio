@@ -125,6 +125,7 @@ function createApp(app, router) {
       c.params = m.params;
       if (["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) {
         const raw = await readBody(req, m.route.opts.bodyLimit);
+        c.raw = raw;
         if (raw.length) {
           if (!/json/.test(req.headers["content-type"] || "")) throw new U.HttpError(415, "err.json_expected");
           try { c.body = JSON.parse(raw.toString("utf8")); } catch { throw new U.HttpError(400, "err.json_invalid"); }

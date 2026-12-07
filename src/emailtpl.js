@@ -4,13 +4,13 @@
 // remplacés par des valeurs, échappées pour le HTML. Le corps du modèle est du texte : jamais de HTML libre.
 const U = require("./util");
 
-const TYPES = ["confirmation", "reminder", "cancellation", "moved", "closure"];
+const TYPES = ["confirmation", "reminder", "cancellation", "moved", "closure", "payment_pending"];
 const LAYOUTS = ["sobre", "moderne", "minimal"];
 const TOKENS = ["client_name", "service", "date", "time", "date_time", "duration", "location", "ref", "brand", "appointment", "appointment_cap",
   "manage_url", "cancel_url", "move_url", "calendar_url", "visio_url", "reason", "reason_line", "closure_info", "details", "confirm_text",
-  "footer", "client_time", "client_tz", "timezone"];
+  "footer", "client_time", "client_tz", "timezone", "payment_url", "payment_amount", "payment_note", "payment_deadline"];
 const TOKEN_SET = new Set(TOKENS);
-const SUBJECT_FORBIDDEN = new Set(["details", "manage_url", "cancel_url", "move_url", "calendar_url", "visio_url"]);
+const SUBJECT_FORBIDDEN = new Set(["details", "manage_url", "cancel_url", "move_url", "calendar_url", "visio_url", "payment_url"]);
 const LIMITS = { subject: 200, body: 5000 };
 const TOKEN_RE = /\{\{\s*([^{}\s]*)\s*\}\}/g;
 

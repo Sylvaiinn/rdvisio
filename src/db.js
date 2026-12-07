@@ -144,6 +144,15 @@ ALTER TABLE waitlist ADD COLUMN lang TEXT;
 ALTER TABLE services ADD COLUMN reminder_tpl TEXT;
 ALTER TABLE outbox ADD COLUMN html TEXT;
 `,
+`
+ALTER TABLE services ADD COLUMN payment_url TEXT NOT NULL DEFAULT '';
+ALTER TABLE services ADD COLUMN payment_note TEXT NOT NULL DEFAULT '';
+ALTER TABLE services ADD COLUMN deposit_cents INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE bookings ADD COLUMN paid_at INTEGER;
+ALTER TABLE bookings ADD COLUMN payment_expires_at INTEGER;
+ALTER TABLE bookings ADD COLUMN token_enc TEXT;
+CREATE INDEX bookings_pay ON bookings(status, payment_expires_at);
+`,
 ];
 
 function open(file) {

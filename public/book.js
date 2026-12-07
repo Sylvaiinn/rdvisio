@@ -179,12 +179,12 @@ function done(r) {
   const b = r.booking;
   const row = (ic, t0, sub) => h("div", { class: "r" }, icon(ic), h("div", {}, h("b", {}, t0), sub ? h("span", {}, sub) : null));
   mount(root, shell(h("div", { class: "ticket" },
-    h("div", { class: "top" }, h("div", { class: "okmark" }, icon("check")), h("h2", {}, t("done.title")), h("p", {}, r.message + (CFG.email ? " " + t("done.email_sent") : ""))),
+    h("div", { class: "top" }, h("div", { class: "okmark" }, icon("check")), h("h2", {}, t(b.status === "pending_payment" ? "done.pending_title" : "done.title")), h("p", {}, (b.status === "pending_payment" ? "" : r.message + " ") + (CFG.email ? t(b.status === "pending_payment" ? "pay.email_sent" : "done.email_sent") : ""))),
     h("div", { class: "perf" }),
-    h("div", { class: "body" }, h("div", { class: "rows" },
+    h("div", { class: "body" }, payBlock(b), h("div", { class: "rows" },
       row("sparkles", b.service.name, `${t("book.min", { n: b.service.duration_min })} · ${b.seats > 1 ? `${t("book.seats_n", { n: b.seats })} · ${money(b.total_cents, b.service.currency)}` : money(b.service.price_cents, b.service.currency)}`), row("calendar", fmtFull(b.start), showMyTz() ? myTimeFull(b.start) : null), row(LOCICON[b.service.location] || "pin", LOC[b.service.location], b.service.location_detail),
       b.visio_url ? row("video", t("done.visio"), h("a", { href: b.visio_url, rel: "noopener noreferrer" }, t("done.join"))) : null, row("key", t("done.ref"), h("span", { class: "ref" }, b.ref))),
-      h("div", { class: "acts" }, h("a", { class: "btn primary", href: `/booking/${r.token}` }, icon("pencil"), t("done.manage")), h("a", { class: "btn", href: `/booking/${r.token}/ics` }, icon("download"), t("done.calendar"))),
+      h("div", { class: "acts" }, h("a", { class: "btn primary", href: `/booking/${r.token}` }, icon("pencil"), t("done.manage")), b.status === "pending_payment" ? null : h("a", { class: "btn", href: `/booking/${r.token}/ics` }, icon("download"), t("done.calendar"))),
       h("p", { class: "muted small", style: "margin:16px 0 0" }, t("done.keep") + (CFG.email ? t("done.keep_email") : ""))))));
   window.scrollTo({ top: 0, behavior: "smooth" });
 }

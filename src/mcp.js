@@ -6,10 +6,10 @@ const { num } = require("./db");
 const day = { type: "string", description: "Date AAAA-MM-JJ dans le fuseau de l'établissement" };
 const ms = { type: "integer", description: "Instant en millisecondes Unix (UTC)" };
 const TOOLS = [
-  { name: "list_services", scope: "read", description: "Liste les services réservables (durée, prix, lieu, capacité).", input: { type: "object", properties: {} }, ro: true },
+  { name: "list_services", scope: "read", description: "Liste les services réservables (durée, prix, lieu, capacité ; acompte et présence d'un lien de paiement externe).", input: { type: "object", properties: {} }, ro: true },
   { name: "list_resources", scope: "read", description: "Liste les ressources (personnes, salles, matériel) et leurs horaires.", input: { type: "object", properties: {} }, ro: true },
   { name: "find_slots", scope: "read", description: "Cherche les créneaux libres d'un service sur une période.", input: { type: "object", required: ["serviceId"], properties: { serviceId: { type: "integer" }, from: day, days: { type: "integer", minimum: 1, maximum: 31 }, seats: { type: "integer", minimum: 1 } } }, ro: true },
-  { name: "list_bookings", scope: "read", description: "Liste les rendez-vous (filtres : période, statut, service, recherche texte).", input: { type: "object", properties: { from: ms, to: ms, status: { type: "string", enum: ["confirmed", "done", "noshow", "cancelled"] }, serviceId: { type: "integer" }, q: { type: "string" }, limit: { type: "integer", maximum: 200 } } }, ro: true },
+  { name: "list_bookings", scope: "read", description: "Liste les rendez-vous (filtres : période, statut dont pending_payment = en attente de paiement, service, recherche texte). Champs paid_at et payment_expires_at en lecture.", input: { type: "object", properties: { from: ms, to: ms, status: { type: "string", enum: ["confirmed", "pending_payment", "done", "noshow", "cancelled"] }, serviceId: { type: "integer" }, q: { type: "string" }, limit: { type: "integer", maximum: 200 } } }, ro: true },
   { name: "get_booking", scope: "read", description: "Lit un rendez-vous par identifiant.", input: { type: "object", required: ["id"], properties: { id: { type: "integer" } } }, ro: true },
   { name: "stats", scope: "read", description: "Statistiques sur une période : volumes, absences, répartition par jour et par heure.", input: { type: "object", properties: { from: ms, to: ms } }, ro: true },
   { name: "create_booking", scope: "write", description: "Crée un rendez-vous. Par défaut aucun e-mail n'est envoyé au client (notify=false).", input: { type: "object", required: ["serviceId", "start", "name", "email"], properties: { serviceId: { type: "integer" }, start: ms, name: { type: "string" }, email: { type: "string" }, phone: { type: "string" }, notes: { type: "string" }, seats: { type: "integer", minimum: 1, description: "Nombre de places (défaut 1, limité par max_seats du service)" }, resourceId: { type: "integer" }, force: { type: "boolean", description: "Ignorer délais et horaires d'ouverture (jamais les conflits)" }, notify: { type: "boolean" } } } },
@@ -32,7 +32,7 @@ function make(app) {
     return b;
   }
   const impl = {
-    list_services: (a, c) => db.prepare("SELECT id,slug,name,description,duration_min,price_cents,currency,location,visio_mode,capacity,max_seats,require_all_resources,active FROM services ORDER BY position,id").all().filter((s) => !c.token.serviceIds || c.token.serviceIds.includes(s.id)),
+    list_services: (a, c) => db.prepare("SELECT id,slug,name,description,duration_min,price_cents,currency,location,visio_mode,capacity,max_seats,require_all_resources,deposit_cents,(payment_url<>'') AS has_payment_link,active FROM services ORDER BY position,id").all().filter((s) => !c.token.serviceIds || c.token.serviceIds.includes(s.id)),
     list_resources: () => db.prepare("SELECT id,name,kind,active FROM resources ORDER BY position,id").all(),
     find_slots: (a, c) => {
       guardService(c.token, a.serviceId);

@@ -32,6 +32,8 @@ const DEFAULTS = {
   holiday_reopened: [],       // identifiants de fériés laissés ouverts
   busy_enabled: false,        // occupation externe : import de calendriers ICS en lecture
   busy_refresh_min: 60,       // fréquence d'actualisation (15 min à 24 h)
+  payment_enabled: false,     // paiement / acompte par lien externe (désactivé par défaut)
+  payment_expiry_min: 60,     // minutes avant libération d'un créneau « en attente de paiement » (0 = jamais)
   busy_allow_private: false,  // autoriser les URL privées / HTTP (réseau local)
 };
 const VALIDATE = {
@@ -67,6 +69,8 @@ const VALIDATE = {
   busy_enabled: (v) => typeof v === "boolean",
   busy_refresh_min: (v) => Number.isInteger(v) && v >= 15 && v <= 1440,
   busy_allow_private: (v) => typeof v === "boolean",
+  payment_enabled: (v) => typeof v === "boolean",
+  payment_expiry_min: (v) => Number.isInteger(v) && v >= 0 && v <= 10080,
 };
 function make(db) {
   const get = db.prepare("SELECT value FROM settings WHERE key=?");
