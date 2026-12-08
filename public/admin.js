@@ -978,7 +978,8 @@ async function integCard(el) {
   if (!secs.length) return mount(el, head(), h("p", { class: "muted" }, "Aucun réglage d'intégration n'est exposé par ce serveur."));
   const ctl = []; // { sec, key, kind, node }
   const body = secs.map(([sk, o]) => {
-    const rows = Object.entries(o).filter(([k, v]) => v === null || ["string", "number", "boolean"].includes(typeof v) || Array.isArray(v)).filter(([k]) => !/_set$|^has_|configured$|masked$/i.test(k)).map(([k, v]) => {
+    const ents = Object.entries(o); for (const [k] of ents.slice()) { const m = /^(.+)_set$/.exec(k); if (m && !(m[1] in o)) ents.push([m[1], ""]); }
+    const rows = ents.filter(([k]) => !/^(effective|source)$|_effective$|_source$|unreadable$/i.test(k)).filter(([k, v]) => v === null || ["string", "number", "boolean"].includes(typeof v) || Array.isArray(v)).filter(([k]) => !/_set$|^has_|configured$|masked$/i.test(k)).map(([k, v]) => {
       const label = INTEG_LABELS[k] || k.replace(/_/g, " "), name = sk + "." + k;
       let node, kind;
       if (typeof v === "boolean") { node = chk(name, v, label); kind = "bool"; }

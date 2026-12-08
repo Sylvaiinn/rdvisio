@@ -60,7 +60,7 @@ test("n14 : slot_step validé, pris en compte par les créneaux et la réservati
   clear();
   assert.equal((await patch(`/api/admin/services/${plain.id}`, { slot_step: null })).json.slot_step, null);
   assert.equal(t.app.slots.getSlots(t.app.bookings.getService(plain.id), monday, 1, { ignoreNotice: true }).length, 4);
-  assert.equal(dbm.schemaVersion, 9);
+  assert.equal(dbm.schemaVersion, 10);
   clear();
 });
 

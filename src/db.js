@@ -173,7 +173,7 @@ ALTER TABLE waitlist ADD COLUMN resource_id INTEGER REFERENCES resources(id) ON 
 `
 ALTER TABLE users ADD COLUMN totp_last_step INTEGER;
 `,
-// Migration 9 (v19-feat, isolée) : pas des créneaux par service (NULL = durée du service) ; indicateur « payé après expiration ».
+// Migration 10 (v19-feat) : pas des créneaux par service (NULL = durée du service) ; indicateur « payé après expiration ».
 `
 ALTER TABLE services ADD COLUMN slot_step INTEGER;
 ALTER TABLE bookings ADD COLUMN late_payment INTEGER NOT NULL DEFAULT 0;

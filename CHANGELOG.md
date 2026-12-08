@@ -1,5 +1,31 @@
 # Changelog
 
+## [1.9.0]
+
+Corrections de l'audit de sécurité du code et fonctions validées après l'audit 1.8.0.
+
+Sécurité
+- Service de mise à jour de l'hôte : plus de lien symbolique suivi dans le dossier d'échange, plus de `chmod` sur un chemin contrôlé par le conteneur.
+- Jetons d'API et MCP limités à des services : restriction appliquée à la création de rendez-vous, au tableau de bord, aux services, aux exceptions et à la liste d'attente.
+- `SETUP_TOKEN` facultatif pour protéger la création du propriétaire.
+- Jetons de gestion, de liste d'attente et d'iCal masqués dans le journal d'accès.
+- « Supprimer mes données » exige un lien envoyé à l'adresse concernée.
+- Connexion : verrouillage progressif par couple IP et compte (plus de verrou global), temps de réponse égalisé, TOTP non rejouable, codes de secours de 80 bits, mots de passe hachés avec paramètres versionnés (rehash transparent).
+- Garde SSRF renforcée (plages privées, IPv6, adresse résolue épinglée). Fichiers de données en 0600, dossier `/data` en 0700. Sauvegardes chiffrées au format `RDVB3` (les formats v1 et v2 restent lisibles).
+- Changement de comportement : le rôle équipe (staff) perd l'export CSV des clients et les indisponibilités globales.
+
+Fonctions
+- Paiement reçu après l'expiration de la retenue : réponse 200, audit, courriel, bouton « Rétablir et marquer payé ». Variables `{ref}`, `{email}` et `{amount_cents}` dans le lien de paiement.
+- Pas des créneaux réglable par service.
+- Confirmation de réservation : statut d'envoi du courriel et lien de gestion persistant.
+- Intégrations (webhooks sortants, MCP, SIEM) réglables dans l'administration ; la variable d'environnement garde la priorité.
+- Confirmation avant un changement de fuseau avec rendez-vous à venir et avant l'application d'un modèle métier (pas de doublon de service).
+
+Interface d'administration
+- Page Apparence allégée : paiement et liste d'attente dans Offre, fuseau et rappels dans Système (Fonctionnement).
+- Éditeur de service en sections repliables, prix saisi en euros.
+- Liste des rendez-vous avec recherche et pagination.
+
 ## [1.8.0]
 
 Audit fonctionnel, ergonomie et accessibilité (WCAG 2.2 AA, RGAA).
