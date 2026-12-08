@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.6.2]
+
+- Logo : téléversement par glisser-déposer (PNG, JPEG, WebP, GIF ; 512 Ko et 2048 px maximum, SVG refusé), stocké dans la base donc sauvegardé. L'adresse https reste possible. Affiché sur la réservation, la connexion et les courriels HTML.
+
 ## [1.6.1]
 
 - À propos : un seul bouton pour activer ou désactiver la vérification, « Aucune release publiée » n'est plus présenté comme une erreur, ligne finale du tableau corrigée.
