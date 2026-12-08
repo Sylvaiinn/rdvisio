@@ -63,11 +63,11 @@ test("aucune ressource externe : ni script, ni police, ni image, ni feuille dist
     if (/\.(html)$/.test(f)) {
       const html = fs.readFileSync(p, "utf8");
       if (/<script\b/i.test(html)) bad.push(`${f} : <script>`);
-      if (/<(iframe|object|embed|form|video|audio)\b/i.test(html)) bad.push(`${f} : élément interdit`);
+      if (/<(iframe|object|embed|form|audio)\b/i.test(html)) bad.push(`${f} : élément interdit`);
       if (/\son\w+\s*=/i.test(html)) bad.push(`${f} : gestionnaire d'événement en ligne`);
-      for (const t of [...tags(html, "img"), ...tags(html, "source"), ...tags(html, "link")]) {
+      for (const t of [...tags(html, "img"), ...tags(html, "source"), ...tags(html, "link"), ...tags(html, "video")]) {
         const a = attrs(t);
-        for (const v of [a.src, a.srcset, a.href]) if (v && /(^|\s|,)(https?:)?\/\//i.test(v)) bad.push(`${f} : ressource externe ${v}`);
+        for (const v of [a.src, a.srcset, a.href, a.poster]) if (v && /(^|\s|,)(https?:)?\/\//i.test(v)) bad.push(`${f} : ressource externe ${v}`);
       }
       for (const m of html.matchAll(/url\(\s*["']?([^)"']+)/gi)) if (/^(https?:)?\/\//i.test(m[1])) bad.push(`${f} : url(${m[1]})`);
       if (/@import/i.test(html)) bad.push(`${f} : @import`);

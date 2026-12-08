@@ -1,0 +1,15 @@
+Rdvisio — video transcript (36 s, no voice-over, quiet instrumental music)
+On-screen text, in order. EN version.
+
+00:00–03:00  A sage dot pulses, then morphs into the « R » monogram (Rdvisio logo).
+03:00–08:00  "Book appointments. Without friction."
+08:00–10:40  "Services" — a service card builds itself: "Consulting session", 45 min, €60, "Book" button.
+10:40–13:20  "Time slots" — a December 2026 calendar fills in, the 22nd is picked, a time is selected, a check mark confirms.
+13:20–16:00  "Staff" — three pills (Camille, Noé, Inès); one is chosen.
+16:00–18:40  "Waitlist" — a full slot (14:00), the queue moves up, the slot opens: "A slot just opened".
+18:40–21:20  "Reminders" — a bell is drawn, an email leaves; "1 day before", "2 h before".
+21:20–24:00  "Payment" — a payment link (pay.example/r/42), the status goes from "Pending" to "Paid".
+24:00–30:00  "Your data stays with you." A terminal line is typed: "docker compose up -d" (rdv-app Started). Then: "Open source", "Self-hosted", "Zero dependencies".
+30:00–36:00  Back to the monogram, "Rdvisio" wordmark, "AGPL-3.0", "sylvaiinn.github.io/rdvisio".
+
+Notes: names, date, price and payment link are fictional examples. Nothing is claimed that the README does not state (default reminders 1 day and 2 h before, waitlist, choosing a staff member, payment by external link, Node + SQLite with no npm install, Docker, AGPL-3.0).

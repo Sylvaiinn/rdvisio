@@ -2,6 +2,10 @@
 
 Une application de réservation en ligne que chacun installe chez soi en une commande Docker, puis adapte à son métier : services, horaires, vocabulaire, visioconférence, rappels, règles anti-abus. Aucune dépendance externe : Node.js (version 24 dans l'image Docker, 22.13 ou plus en exécution directe) et SQLite embarqué, rien à `npm install`.
 
+[![Rdvisio en 6 secondes : le titre puis les services](video/rdvisio-demo.gif)](https://sylvaiinn.github.io/rdvisio/#video)
+
+Présentation de 36 secondes (sans voix) : [voir la vidéo](https://sylvaiinn.github.io/rdvisio/#video). Site et documentation : <https://sylvaiinn.github.io/rdvisio/>.
+
 ## Installation (5 minutes)
 
 ```bash

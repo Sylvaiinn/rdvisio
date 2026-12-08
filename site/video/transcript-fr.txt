@@ -1,0 +1,15 @@
+Rdvisio — transcription de la vidéo (36 s, sans voix, musique instrumentale discrète)
+Texte à l'écran, dans l'ordre. Version FR.
+
+00:00–03:00  Un point sauge pulse, puis se déforme en monogramme « R » (logo Rdvisio).
+03:00–08:00  « Prenez rendez-vous. Sans friction. »
+08:00–10:40  « Services » — une carte de service se compose : « Séance de conseil », 45 min, 60 €, bouton « Réserver ».
+10:40–13:20  « Créneaux » — un calendrier de décembre 2026 se remplit, le 22 est choisi, un horaire est sélectionné, une coche confirme.
+13:20–16:00  « Intervenants » — trois pastilles (Camille, Noé, Inès) ; une est choisie.
+16:00–18:40  « Liste d’attente » — un créneau complet (14:00), la file avance, le créneau se libère : « Une place s’est libérée ».
+18:40–21:20  « Rappels » — une cloche se trace, un courriel part ; « J-1 », « H-2 ».
+21:20–24:00  « Paiement » — un lien de paiement (pay.example/r/42), le statut passe de « En attente » à « Payé ».
+24:00–30:00  « Vos données restent chez vous. » Une ligne de terminal se tape : « docker compose up -d » (rdv-app Started). Puis : « Open source », « Auto-hébergé », « Zéro dépendance ».
+30:00–36:00  Retour au monogramme, logotype « Rdvisio », « AGPL-3.0 », « sylvaiinn.github.io/rdvisio ».
+
+Notes : les noms, la date, le prix et le lien de paiement sont des exemples fictifs. Rien n'est cité qui ne figure dans le README (rappels J-1 et H-2 par défaut, liste d'attente, choix de l'intervenant, paiement par lien externe, Node + SQLite sans npm install, Docker, AGPL-3.0).
