@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rdvisio: open-source, self-hosted appointment booking</title>
+<meta name="description" content="Rdvisio is an open-source online booking application (AGPL-3.0) you install yourself with Docker: services, calendars, video calls, reminders, with no dependency to install.">
+<meta name="color-scheme" content="light dark">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Rdvisio: your appointments, on your own server">
+<meta property="og:description" content="Open-source appointment booking you host yourself with Docker.">
+<meta property="og:image" content="https://sylvaiinn.github.io/rdvisio/img/share-en.png">
+<meta property="og:image:alt" content="Rdvisio: your appointments, on your own server">
+<meta property="og:locale" content="en_GB">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="alternate" hreflang="fr" href="../">
+<link rel="alternate" hreflang="en" href="./">
+<link rel="stylesheet" href="../css/site.css">
+</head>
+<body>
+<a class="skip" href="#contenu">Skip to content</a>
+<header class="site-head">
+  <div class="wrap">
+    <a class="brand" href="./" aria-label="Rdvisio, home">
+      <picture><source media="(prefers-color-scheme: dark)" srcset="../img/logo-dark.svg"><img src="../img/logo.svg" alt="Rdvisio" width="120" height="34"></picture>
+    </a>
+    <nav class="site-nav" aria-label="Main navigation">
+      <a href="#fonctions">Features</a>
+      <a href="#captures">Screenshots</a>
+      <a href="#installer">Install</a>
+      <a href="../doc/" hreflang="fr" lang="fr">Guide (in French)</a>
+      <a href="https://github.com/Sylvaiinn/rdvisio">GitHub</a>
+      <a href="../" hreflang="fr" lang="fr">Français</a>
+    </nav>
+  </div>
+</header>
+<main id="contenu">
+  <div class="wrap">
+    <section class="hero" aria-labelledby="titre">
+      <div>
+        <h1 id="titre">Your appointments, on your own server.</h1>
+        <p class="lede">Rdvisio is an open-source online booking application. You install it yourself with Docker, your clients book a slot without creating an account, and your data stays with you.</p>
+        <div class="actions">
+          <a class="btn primary" href="#installer">Install with Docker</a>
+          <a class="btn" href="https://github.com/Sylvaiinn/rdvisio">Source code on GitHub</a>
+        </div>
+        <ul class="facts" aria-label="At a glance">
+          <li>AGPL-3.0 licence</li>
+          <li>Node.js and built-in SQLite</li>
+          <li>Nothing to <code>npm install</code></li>
+        </ul>
+      </div>
+      <figure class="shot">
+        <img src="../img/book-en.png" width="920" height="540" alt="Public booking page of an imaginary practice: the “Séance de conseil” service is selected, the December 2026 calendar offers 22 December and seven times from 9:00 to 17:00." decoding="async">
+      </figure>
+    </section>
+
+    <section id="fonctions" aria-labelledby="t-fonctions">
+      <h2 id="t-fonctions">What Rdvisio does</h2>
+      <p class="lede">The six features you use every day, all adjustable without touching the code.</p>
+      <ul class="features">
+        <li>
+          <h3>Online booking</h3>
+          <p>Clients pick a service, a day and a time. Slots are computed in your establishment’s time zone, daylight saving included, with a minimum notice, a booking horizon, buffers before and after, custom questions and group sessions with several seats.</p>
+        </li>
+        <li>
+          <h3>Multiple calendars</h3>
+          <p>People, rooms, equipment: a service can draw on several calendars, and unavailability is set per calendar or for all. A service can let the client choose who they see, with “no preference” always offered.</p>
+        </li>
+        <li>
+          <h3>Video calls</h3>
+          <p>Per service: none, a fixed link (Zoom, Meet, Teams…) or a Jitsi room generated for each appointment, with an unguessable name and the Jitsi server of your choice.</p>
+        </li>
+        <li>
+          <h3>Appointments managed by the client</h3>
+          <p>A private link per appointment lets the client view, move or cancel it, or add it to their calendar (.ics), without an account. A waiting list notifies interested people when a slot frees up.</p>
+        </li>
+        <li>
+          <h3>E-mails and reminders</h3>
+          <p>Confirmation with an .ics invitation, cancellation, rescheduling and reminders (by default the day before and two hours before). The SMTP server is set in the interface, with an encrypted password and a test button; e-mail templates are editable.</p>
+        </li>
+        <li>
+          <h3>Your brand, your words</h3>
+          <p>Name, colour, logo, tagline, legal notices and vocabulary (“client” becomes “patient”). Client pages in French and English, automatic light or dark theme, and business templates to start from: consulting, beauty, health, training, home visits, associations.</p>
+        </li>
+      </ul>
+      <h3 class="also-title">Also included</h3>
+      <ul class="also">
+        <li><strong>Team and access:</strong> owner, administrator and team roles; TOTP two-factor authentication; OpenID Connect or Google sign-in.</li>
+        <li><strong>Personal data:</strong> automatic purges, anonymisation, export and erasure of a person.</li>
+        <li><strong>Integrations:</strong> embeddable page, iCal feed, REST API, signed webhooks, MCP server.</li>
+        <li><strong>Operations:</strong> daily encrypted backup, audit log, <code>/healthz</code> health check.</li>
+        <li><strong>External calendars:</strong> ICS calendars (Google, Outlook, Nextcloud…) block your slots, read-only.</li>
+        <li><strong>Payment by link:</strong> one external payment link per service, off by default. Rdvisio processes no payment.</li>
+      </ul>
+    </section>
+
+    <section id="captures" aria-labelledby="t-captures">
+      <h2 id="t-captures">Screenshots</h2>
+      <p class="lede">The interface is plain and fast. The theme follows the device’s light or dark setting. The administration interface is in French.</p>
+      <div class="shots">
+        <figure class="shot wide">
+          <img src="../img/admin-agenda.png" width="1360" height="718" alt="Weekly calendar of the administration, 7 to 13 December 2026: appointments coloured by service, Tuesday 8 highlighted." loading="lazy" decoding="async">
+          <figcaption>Weekly calendar: click a slot to create an appointment.</figcaption>
+        </figure>
+        <figure class="shot wide">
+          <img src="../img/admin-dashboard.png" width="1360" height="720" alt="Dashboard: upcoming, completed and cancelled appointments, no-show rate, today’s appointments and the load for the next 30 days." loading="lazy" decoding="async">
+          <figcaption>Dashboard: today, upcoming appointments and the coming load.</figcaption>
+        </figure>
+        <figure class="shot wide">
+          <img src="../img/admin-services.png" width="1360" height="480" alt="Offer page: table of four services with duration, price, place, seats and status, and a “New service” button." loading="lazy" decoding="async">
+          <figcaption>Services: duration, price, place, seats, and ready-made business templates.</figcaption>
+        </figure>
+        <figure class="shot">
+          <img src="../img/admin-editor.png" width="660" height="832" alt="Edit window for the “Séance de conseil” service: name, description, duration, buffers, place, video call, colour, collapsible sections." loading="lazy" decoding="async">
+          <figcaption>Service editor, in collapsible sections.</figcaption>
+        </figure>
+        <div class="phones">
+          <figure class="shot">
+            <img src="../img/book-mobile-en.png" width="380" height="1152" alt="Booking page on a phone, 380 pixels wide: service details, calendar and times for 22 December." loading="lazy" decoding="async">
+            <figcaption>Booking on a phone.</figcaption>
+          </figure>
+          <figure class="shot">
+            <img src="../img/admin-mobile.png" width="380" height="760" alt="Administration dashboard on a phone, 380 pixels wide, with the menu collapsed at the top." loading="lazy" decoding="async">
+            <figcaption>Administration on a phone.</figcaption>
+          </figure>
+        </div>
+      </div>
+      <p class="note">There is no online demo. These screenshots come from a local instance filled with fictional data: an imaginary practice, addresses at @example.org.</p>
+    </section>
+
+    <section id="installer" aria-labelledby="t-installer">
+      <h2 id="t-installer">Install with Docker</h2>
+      <div class="install">
+        <div>
+          <p>All you need is Docker and a domain name. Nothing else to install: Node.js and SQLite are already in the image.</p>
+<pre><code>git clone https://github.com/Sylvaiinn/rdvisio.git &amp;&amp; cd rdvisio
+cp .env.example .env        # set PUBLIC_URL at the very least
+docker compose up -d --build</code></pre>
+          <ol class="steps">
+            <li>Open <code>PUBLIC_URL/admin</code>: the setup wizard creates the owner account.</li>
+            <li>Under <strong>Offre</strong> (Offer), start from a business template or create your own services.</li>
+            <li>Share the public page: <code>PUBLIC_URL/book</code>.</li>
+          </ol>
+          <p>Update: <code>git pull &amp;&amp; docker compose up -d --build</code>. Database migrations are automatic and only go forward: take a backup first.</p>
+        </div>
+        <div>
+          <p>The container only listens on <code>127.0.0.1:3000</code>. Put it behind an HTTPS reverse proxy (Caddy, nginx, Traefik, HAProxy) and set <code>TRUST_PROXY=1</code>. Without HTTPS, secure cookies and SSO do not work. Example with Caddy:</p>
+<pre><code>rdv.example.org {
+    reverse_proxy 127.0.0.1:3000
+}</code></pre>
+          <div class="actions">
+            <a class="btn primary" href="../doc/" hreflang="fr" lang="fr">Read the user guide (in French)</a>
+            <a class="btn" href="https://github.com/Sylvaiinn/rdvisio/releases/latest">Latest release ({{version}})</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="licence" aria-labelledby="t-licence">
+      <h2 id="t-licence">Licence and scope</h2>
+      <p>Rdvisio is released under the <a href="https://github.com/Sylvaiinn/rdvisio/blob/main/LICENSE">AGPL-3.0-or-later</a> licence. You may use, study, modify and redistribute it; any modified version offered as an online service must publish its source.</p>
+      <p>Out of scope for this version: payment processing (no provider built in), two-way synchronisation with Google or Outlook (read-only through the iCal feed), multi-site setups and a native mobile app.</p>
+      <p>The threat model and security settings are described in <a href="https://github.com/Sylvaiinn/rdvisio/blob/main/SECURITY.md">SECURITY.md</a>.</p>
+    </section>
+  </div>
+</main>
+<footer class="site-foot">
+  <div class="wrap">
+    <div>
+      <p><strong>Rdvisio</strong> {{version}}, AGPL-3.0-or-later licence.</p>
+      <p>This site uses no cookies, no trackers and no external fonts or scripts.</p>
+    </div>
+    <ul>
+      <li><a href="https://github.com/Sylvaiinn/rdvisio">GitHub repository</a></li>
+      <li><a href="https://github.com/Sylvaiinn/rdvisio/releases/latest">Latest release</a></li>
+      <li><a href="../doc/" hreflang="fr" lang="fr">User guide (in French)</a></li>
+      <li><a href="../charte.html" hreflang="fr" lang="fr">Brand guidelines (in French)</a></li>
+    </ul>
+  </div>
+</footer>
+</body>
+</html>

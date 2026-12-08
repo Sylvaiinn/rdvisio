@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rdvisio : prise de rendez-vous open source, auto-hébergeable</title>
+<meta name="description" content="Rdvisio est une application de réservation en ligne open source (AGPL-3.0) que vous installez chez vous avec Docker : services, agendas, visioconférence, rappels, sans dépendance à installer.">
+<meta name="color-scheme" content="light dark">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Rdvisio : vos rendez-vous, sur votre serveur">
+<meta property="og:description" content="Prise de rendez-vous open source, auto-hébergeable avec Docker.">
+<meta property="og:image" content="https://sylvaiinn.github.io/rdvisio/img/share.png">
+<meta property="og:image:alt" content="Rdvisio : vos rendez-vous, sur votre serveur">
+<meta property="og:locale" content="fr_FR">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="alternate" hreflang="fr" href="./">
+<link rel="alternate" hreflang="en" href="en/">
+<link rel="stylesheet" href="css/site.css">
+</head>
+<body>
+<a class="skip" href="#contenu">Aller au contenu</a>
+<header class="site-head">
+  <div class="wrap">
+    <a class="brand" href="./" aria-label="Rdvisio, accueil">
+      <picture><source media="(prefers-color-scheme: dark)" srcset="img/logo-dark.svg"><img src="img/logo.svg" alt="Rdvisio" width="120" height="34"></picture>
+    </a>
+    <nav class="site-nav" aria-label="Navigation principale">
+      <a href="#fonctions">Fonctions</a>
+      <a href="#captures">Captures</a>
+      <a href="#installer">Installer</a>
+      <a href="doc/">Guide</a>
+      <a href="https://github.com/Sylvaiinn/rdvisio">GitHub</a>
+      <a href="en/" hreflang="en" lang="en">English</a>
+    </nav>
+  </div>
+</header>
+<main id="contenu">
+  <div class="wrap">
+    <section class="hero" aria-labelledby="titre">
+      <div>
+        <h1 id="titre">Vos rendez-vous, sur votre serveur.</h1>
+        <p class="lede">Rdvisio est une application de réservation en ligne open source. Vous l’installez chez vous avec Docker, vos clients réservent un créneau sans créer de compte, et vos données restent chez vous.</p>
+        <div class="actions">
+          <a class="btn primary" href="#installer">Installer avec Docker</a>
+          <a class="btn" href="https://github.com/Sylvaiinn/rdvisio">Code source sur GitHub</a>
+        </div>
+        <ul class="facts" aria-label="En bref">
+          <li>Licence AGPL-3.0</li>
+          <li>Node.js et SQLite embarqué</li>
+          <li>Rien à <code>npm install</code></li>
+        </ul>
+      </div>
+      <figure class="shot">
+        <img src="img/book-fr.png" width="920" height="540" alt="Page de réservation d’un cabinet imaginaire : le service « Séance de conseil » est choisi, le calendrier de décembre 2026 propose le 22 décembre et sept horaires de 9 h à 17 h." decoding="async">
+      </figure>
+    </section>
+
+    <section id="fonctions" aria-labelledby="t-fonctions">
+      <h2 id="t-fonctions">Ce que Rdvisio fait</h2>
+      <p class="lede">Les six fonctions qui servent tous les jours, à régler sans toucher au code.</p>
+      <ul class="features">
+        <li>
+          <h3>Réservation en ligne</h3>
+          <p>Vos clients choisissent un service, un jour et une heure. Les créneaux sont calculés dans le fuseau de votre établissement, heure d’été comprise, avec délai minimal, horizon de réservation, marges avant et après, questions personnalisées et ateliers à places multiples.</p>
+        </li>
+        <li>
+          <h3>Agendas multiples</h3>
+          <p>Personnes, salles, matériel : un service peut puiser dans plusieurs agendas, et les indisponibilités se règlent par agenda ou pour tous. Un service peut laisser le client choisir son intervenant, avec toujours l’option « sans préférence ».</p>
+        </li>
+        <li>
+          <h3>Visioconférence</h3>
+          <p>Par service : aucune, un lien fixe (Zoom, Meet, Teams…) ou une salle Jitsi générée pour chaque rendez-vous, avec un nom imprévisible et le serveur Jitsi de votre choix.</p>
+        </li>
+        <li>
+          <h3>Rendez-vous gérés par le client</h3>
+          <p>Un lien privé par rendez-vous permet de le voir, le déplacer, l’annuler ou l’ajouter à son agenda (.ics), sans compte. Une liste d’attente prévient les personnes intéressées quand une place se libère.</p>
+        </li>
+        <li>
+          <h3>E-mails et rappels</h3>
+          <p>Confirmation avec invitation .ics, annulation, déplacement et rappels (par défaut la veille et deux heures avant). Le serveur SMTP se règle dans l’interface, avec mot de passe chiffré et bouton de test ; les modèles de courriel sont modifiables.</p>
+        </li>
+        <li>
+          <h3>Votre marque, vos mots</h3>
+          <p>Nom, couleur, logo, accroche, mentions légales et vocabulaire (« client » devient « patient »). Pages clients en français et en anglais, thème clair ou sombre automatique, et des modèles métier pour démarrer : conseil, beauté, santé, formation, domicile, association.</p>
+        </li>
+      </ul>
+      <h3 class="also-title">Et aussi</h3>
+      <ul class="also">
+        <li><strong>Équipe et accès&nbsp;:</strong> rôles propriétaire, administrateur, équipe ; double authentification TOTP ; connexion OpenID Connect ou Google.</li>
+        <li><strong>Données personnelles&nbsp;:</strong> purges automatiques, anonymisation, export et effacement d’une personne.</li>
+        <li><strong>Intégrations&nbsp;:</strong> page embarquable, flux iCal, API REST, webhooks signés, serveur MCP.</li>
+        <li><strong>Exploitation&nbsp;:</strong> sauvegarde quotidienne chiffrée, journal d’audit, contrôle de santé <code>/healthz</code>.</li>
+        <li><strong>Calendriers externes&nbsp;:</strong> les agendas ICS (Google, Outlook, Nextcloud…) bloquent vos créneaux, en lecture seule.</li>
+        <li><strong>Paiement par lien&nbsp;:</strong> un lien de paiement externe par service, désactivé par défaut. Rdvisio ne traite aucun paiement.</li>
+      </ul>
+    </section>
+
+    <section id="captures" aria-labelledby="t-captures">
+      <h2 id="t-captures">Captures d’écran</h2>
+      <p class="lede">L’interface est sobre et rapide. Le thème suit le réglage clair ou sombre de l’appareil.</p>
+      <div class="shots">
+        <figure class="shot wide">
+          <img src="img/admin-agenda.png" width="1360" height="718" alt="Agenda hebdomadaire de l’administration, du 7 au 13 décembre 2026 : rendez-vous colorés par service, journée du mardi 8 marquée." loading="lazy" decoding="async">
+          <figcaption>Agenda de la semaine : un clic sur un créneau crée un rendez-vous.</figcaption>
+        </figure>
+        <figure class="shot wide">
+          <img src="img/admin-dashboard.png" width="1360" height="720" alt="Tableau de bord : rendez-vous à venir, réalisés, annulés, taux d’absence, rendez-vous du jour et charge des 30 prochains jours." loading="lazy" decoding="async">
+          <figcaption>Tableau de bord : le jour, les prochains rendez-vous et la charge à venir.</figcaption>
+        </figure>
+        <figure class="shot wide">
+          <img src="img/admin-services.png" width="1360" height="480" alt="Page Offre : tableau de quatre services avec durée, prix, lieu, places et statut, bouton « Nouveau service »." loading="lazy" decoding="async">
+          <figcaption>Services : durée, prix, lieu, places, et modèles métier prêts à l’emploi.</figcaption>
+        </figure>
+        <figure class="shot">
+          <img src="img/admin-editor.png" width="660" height="832" alt="Fenêtre d’édition du service « Séance de conseil » : nom, description, durée, marges, lieu, visioconférence, couleur, sections repliables." loading="lazy" decoding="async">
+          <figcaption>Éditeur de service, en sections repliables.</figcaption>
+        </figure>
+        <div class="phones">
+          <figure class="shot">
+            <img src="img/book-mobile-fr.png" width="380" height="1152" alt="Page de réservation sur téléphone, largeur 380 pixels : fiche du service, calendrier et horaires du 22 décembre." loading="lazy" decoding="async">
+            <figcaption>Réservation sur téléphone.</figcaption>
+          </figure>
+          <figure class="shot">
+            <img src="img/admin-mobile.png" width="380" height="760" alt="Tableau de bord de l’administration sur téléphone, largeur 380 pixels, avec le menu replié en haut." loading="lazy" decoding="async">
+            <figcaption>Administration sur téléphone.</figcaption>
+          </figure>
+        </div>
+      </div>
+      <p class="note">Il n’y a pas de démonstration en ligne. Ces captures viennent d’une instance locale remplie de données fictives : cabinet imaginaire, adresses en @example.org.</p>
+    </section>
+
+    <section id="installer" aria-labelledby="t-installer">
+      <h2 id="t-installer">Installer avec Docker</h2>
+      <div class="install">
+        <div>
+          <p>Il suffit de Docker et d’un nom de domaine. Aucune dépendance à installer : Node.js et SQLite sont déjà dans l’image.</p>
+<pre><code>git clone https://github.com/Sylvaiinn/rdvisio.git &amp;&amp; cd rdvisio
+cp .env.example .env        # renseigner PUBLIC_URL au minimum
+docker compose up -d --build</code></pre>
+          <ol class="steps">
+            <li>Ouvrez <code>PUBLIC_URL/admin</code> : l’assistant crée le compte propriétaire.</li>
+            <li>Dans <strong>Offre</strong>, partez d’un modèle métier ou créez vos services.</li>
+            <li>Partagez la page publique : <code>PUBLIC_URL/book</code>.</li>
+          </ol>
+          <p>Mise à jour : <code>git pull &amp;&amp; docker compose up -d --build</code>. Les migrations de base sont automatiques et ne vont que vers l’avant : sauvegardez avant.</p>
+        </div>
+        <div>
+          <p>Le conteneur n’écoute que sur <code>127.0.0.1:3000</code>. Placez-le derrière un reverse proxy HTTPS (Caddy, nginx, Traefik, HAProxy) et mettez <code>TRUST_PROXY=1</code>. Sans HTTPS, les cookies sécurisés et le SSO ne fonctionnent pas. Exemple avec Caddy&nbsp;:</p>
+<pre><code>rdv.example.org {
+    reverse_proxy 127.0.0.1:3000
+}</code></pre>
+          <div class="actions">
+            <a class="btn primary" href="doc/">Lire le guide d’utilisation</a>
+            <a class="btn" href="https://github.com/Sylvaiinn/rdvisio/releases/latest">Dernière version ({{version}})</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="licence" aria-labelledby="t-licence">
+      <h2 id="t-licence">Licence et périmètre</h2>
+      <p>Rdvisio est publié sous licence <a href="https://github.com/Sylvaiinn/rdvisio/blob/main/LICENSE">AGPL-3.0-or-later</a>. Vous pouvez l’utiliser, l’étudier, le modifier et le redistribuer ; toute version modifiée proposée en service en ligne doit publier ses sources.</p>
+      <p>Hors périmètre de cette version : le traitement des paiements (aucun fournisseur intégré), la synchronisation bidirectionnelle avec Google ou Outlook (lecture seule via le flux iCal), le multi-établissements et l’application mobile native.</p>
+      <p>Le modèle de menace et les réglages de sécurité sont décrits dans <a href="https://github.com/Sylvaiinn/rdvisio/blob/main/SECURITY.md">SECURITY.md</a>.</p>
+    </section>
+  </div>
+</main>
+<footer class="site-foot">
+  <div class="wrap">
+    <div>
+      <p><strong>Rdvisio</strong> {{version}}, licence AGPL-3.0-or-later.</p>
+      <p>Ce site n’utilise ni cookies, ni traceurs, ni police ou script externes.</p>
+    </div>
+    <ul>
+      <li><a href="https://github.com/Sylvaiinn/rdvisio">Dépôt GitHub</a></li>
+      <li><a href="https://github.com/Sylvaiinn/rdvisio/releases/latest">Dernière version</a></li>
+      <li><a href="doc/">Guide d’utilisation</a></li>
+      <li><a href="charte.html">Charte graphique</a></li>
+    </ul>
+  </div>
+</footer>
+</body>
+</html>

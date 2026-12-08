@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}} | Guide Rdvisio</title>
+<meta name="description" content="Guide d’utilisation de Rdvisio : {{title}}.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="{{root}}favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="{{root}}css/site.css">
+</head>
+<body>
+<a class="skip" href="#contenu">Aller au contenu</a>
+<header class="site-head">
+  <div class="wrap">
+    <a class="brand" href="{{root}}" aria-label="Rdvisio, accueil">
+      <picture><source media="(prefers-color-scheme: dark)" srcset="{{root}}img/logo-dark.svg"><img src="{{root}}img/logo.svg" alt="Rdvisio" width="120" height="34"></picture>
+    </a>
+    <nav class="site-nav" aria-label="Navigation principale">
+      <a href="{{root}}#fonctions">Fonctions</a>
+      <a href="{{root}}#captures">Captures</a>
+      <a href="{{root}}#installer">Installer</a>
+      <a href="{{root}}doc/" aria-current="true">Guide</a>
+      <a href="https://github.com/Sylvaiinn/rdvisio">GitHub</a>
+      <a href="{{root}}en/" hreflang="en" lang="en">English</a>
+    </nav>
+  </div>
+</header>
+<main id="contenu">
+  <div class="wrap doc">
+    <nav class="doc-nav" aria-label="Sommaire du guide">
+      <details open>
+        <summary>Sommaire du guide</summary>
+        {{nav}}
+      </details>
+    </nav>
+    <article class="prose">
+{{content}}
+{{pager}}
+    </article>
+  </div>
+</main>
+<footer class="site-foot">
+  <div class="wrap">
+    <div>
+      <p><strong>Rdvisio</strong> {{version}}, licence AGPL-3.0-or-later.</p>
+      <p>Ce site n’utilise ni cookies, ni traceurs, ni police ou script externes.</p>
+    </div>
+    <ul>
+      <li><a href="https://github.com/Sylvaiinn/rdvisio">Dépôt GitHub</a></li>
+      <li><a href="https://github.com/Sylvaiinn/rdvisio/releases/latest">Dernière version</a></li>
+      <li><a href="{{root}}doc/">Guide d’utilisation</a></li>
+      <li><a href="{{root}}charte.html">Charte graphique</a></li>
+    </ul>
+  </div>
+</footer>
+</body>
+</html>

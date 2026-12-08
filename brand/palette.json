@@ -1,0 +1,241 @@
+{
+  "light": {
+    "bg": "#ffffff",
+    "surface": "#ffffff",
+    "side": "#f9f9f8",
+    "fg": "#1f1f1d",
+    "muted": "#6b6b66",
+    "line": "#ebebe8",
+    "line-strong": "#dcdcd8",
+    "hover": "#f3f3f1",
+    "ok": "#17693f",
+    "warn": "#8a5a00",
+    "bad": "#c0392b",
+    "brand": "#2f6b4f",
+    "brand-ink": "#275841",
+    "weak": "#ecf2ef"
+  },
+  "dark": {
+    "bg": "#161615",
+    "surface": "#1c1c1b",
+    "side": "#191918",
+    "fg": "#ecebe8",
+    "muted": "#9b9992",
+    "line": "#2a2927",
+    "line-strong": "#3a3935",
+    "hover": "#242423",
+    "ok": "#58c58a",
+    "warn": "#e0b04a",
+    "bad": "#f1867d",
+    "brand": "#2f6b4f",
+    "brand-ink": "#8dae9e",
+    "weak": "#212f27"
+  },
+  "sage": {
+    "sage-700": "#2f6b4f",
+    "sage-300": "#8fc4a4",
+    "sage-100": "#e4ece6"
+  },
+  "contrasts": [
+    {
+      "mode": "clair",
+      "name": "Texte courant (fg sur bg)",
+      "fg": "#1f1f1d",
+      "bg": "#ffffff",
+      "ratio": 16.51,
+      "min": 4.5
+    },
+    {
+      "mode": "clair",
+      "name": "Texte secondaire (muted sur bg)",
+      "fg": "#6b6b66",
+      "bg": "#ffffff",
+      "ratio": 5.36,
+      "min": 4.5
+    },
+    {
+      "mode": "clair",
+      "name": "Texte secondaire sur bandeau (muted sur side)",
+      "fg": "#6b6b66",
+      "bg": "#f9f9f8",
+      "ratio": 5.08,
+      "min": 4.5
+    },
+    {
+      "mode": "clair",
+      "name": "Lien (brand-ink sur bg)",
+      "fg": "#275841",
+      "bg": "#ffffff",
+      "ratio": 8.21,
+      "min": 4.5
+    },
+    {
+      "mode": "clair",
+      "name": "Lien sur fond teinté (brand-ink sur weak)",
+      "fg": "#275841",
+      "bg": "#ecf2ef",
+      "ratio": 7.24,
+      "min": 4.5
+    },
+    {
+      "mode": "clair",
+      "name": "Bouton principal (blanc sur brand)",
+      "fg": "#ffffff",
+      "bg": "#2f6b4f",
+      "ratio": 6.29,
+      "min": 4.5
+    },
+    {
+      "mode": "clair",
+      "name": "Succès (ok sur bg)",
+      "fg": "#17693f",
+      "bg": "#ffffff",
+      "ratio": 6.71,
+      "min": 4.5
+    },
+    {
+      "mode": "clair",
+      "name": "Avertissement (warn sur bg)",
+      "fg": "#8a5a00",
+      "bg": "#ffffff",
+      "ratio": 5.93,
+      "min": 4.5
+    },
+    {
+      "mode": "clair",
+      "name": "Erreur (bad sur bg)",
+      "fg": "#c0392b",
+      "bg": "#ffffff",
+      "ratio": 5.44,
+      "min": 4.5
+    },
+    {
+      "mode": "clair",
+      "name": "Bordure de contrôle du site (muted sur bg), WCAG 1.4.11",
+      "fg": "#6b6b66",
+      "bg": "#ffffff",
+      "ratio": 5.36,
+      "min": 3
+    },
+    {
+      "mode": "sombre",
+      "name": "Texte courant (fg sur bg)",
+      "fg": "#ecebe8",
+      "bg": "#161615",
+      "ratio": 15.19,
+      "min": 4.5
+    },
+    {
+      "mode": "sombre",
+      "name": "Texte secondaire (muted sur bg)",
+      "fg": "#9b9992",
+      "bg": "#161615",
+      "ratio": 6.35,
+      "min": 4.5
+    },
+    {
+      "mode": "sombre",
+      "name": "Texte secondaire sur bandeau (muted sur side)",
+      "fg": "#9b9992",
+      "bg": "#191918",
+      "ratio": 6.17,
+      "min": 4.5
+    },
+    {
+      "mode": "sombre",
+      "name": "Lien (brand-ink sur bg)",
+      "fg": "#8dae9e",
+      "bg": "#161615",
+      "ratio": 7.49,
+      "min": 4.5
+    },
+    {
+      "mode": "sombre",
+      "name": "Lien sur fond teinté (brand-ink sur weak)",
+      "fg": "#8dae9e",
+      "bg": "#212f27",
+      "ratio": 5.78,
+      "min": 4.5
+    },
+    {
+      "mode": "sombre",
+      "name": "Bouton principal (blanc sur brand)",
+      "fg": "#ffffff",
+      "bg": "#2f6b4f",
+      "ratio": 6.29,
+      "min": 4.5
+    },
+    {
+      "mode": "sombre",
+      "name": "Succès (ok sur bg)",
+      "fg": "#58c58a",
+      "bg": "#161615",
+      "ratio": 8.42,
+      "min": 4.5
+    },
+    {
+      "mode": "sombre",
+      "name": "Avertissement (warn sur bg)",
+      "fg": "#e0b04a",
+      "bg": "#161615",
+      "ratio": 9.04,
+      "min": 4.5
+    },
+    {
+      "mode": "sombre",
+      "name": "Erreur (bad sur bg)",
+      "fg": "#f1867d",
+      "bg": "#161615",
+      "ratio": 7.28,
+      "min": 4.5
+    },
+    {
+      "mode": "sombre",
+      "name": "Bordure de contrôle du site (muted sur bg), WCAG 1.4.11",
+      "fg": "#9b9992",
+      "bg": "#161615",
+      "ratio": 6.35,
+      "min": 3
+    },
+    {
+      "mode": "logo",
+      "name": "Logo clair : R blanc sur sauge 700",
+      "fg": "#ffffff",
+      "bg": "#2f6b4f",
+      "ratio": 6.29,
+      "min": 3
+    },
+    {
+      "mode": "logo",
+      "name": "Logo sombre : R encre sur sauge 300",
+      "fg": "#161615",
+      "bg": "#8fc4a4",
+      "ratio": 9.14,
+      "min": 3
+    },
+    {
+      "mode": "logo",
+      "name": "Logotype encre sur blanc",
+      "fg": "#1f1f1d",
+      "bg": "#ffffff",
+      "ratio": 16.51,
+      "min": 4.5
+    },
+    {
+      "mode": "logo",
+      "name": "Logotype clair sur encre sombre",
+      "fg": "#ecebe8",
+      "bg": "#161615",
+      "ratio": 15.19,
+      "min": 4.5
+    },
+    {
+      "mode": "logo",
+      "name": "Pied de partage : sauge 300 sur encre sombre",
+      "fg": "#8fc4a4",
+      "bg": "#161615",
+      "ratio": 9.14,
+      "min": 4.5
+    }
+  ]
+}

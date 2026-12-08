@@ -1,0 +1,47 @@
+name: pages
+# Publie le site (https://sylvaiinn.github.io/rdvisio/) : à chaque tag de version, ou à la main.
+# Pas de déclenchement sur chaque push. Réglage à faire une fois dans le dépôt : Settings > Pages > Source = « GitHub Actions ».
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # Dépôt en sha256 : actions/checkout ne sait pas le cloner (voir ci.yml).
+    env:
+      GIT_DEFAULT_HASH: sha256
+    steps:
+      - name: Récupération du code (dépôt SHA-256, actions/checkout ne le gère pas)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: git clone --depth 1 --branch "$GITHUB_REF_NAME" "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" .
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: Contrôle du site (liens, ressources, parité FR/EN, convertisseur)
+        run: node --test test/site.test.js
+      - name: Construction
+        run: node scripts/build-site.mjs
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site/_out
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
