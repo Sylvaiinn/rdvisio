@@ -40,7 +40,7 @@ Si l'unité n'est pas à `/srv/rdvisio-updater`, adaptez `ConditionPathExists` d
 
 ## Notes
 
-- Le compose lit l'image par `${RDV_IMAGE:-rdv:1.9.0}` : sans `RDV_IMAGE` dans `.env`, l'image locale d'origine est utilisée.
+- Le compose lit l'image par `${RDV_IMAGE:-rdv:1.9.1}` : sans `RDV_IMAGE` dans `.env`, l'image locale d'origine est utilisée.
   Après une mise à jour, `.env` contient `RDV_IMAGE=ghcr.io/…/rdvisio:X.Y.Z@sha256:…`. Un `docker compose build` local ne
   prend plus effet tant que cette ligne existe : supprimez-la pour revenir à l'image construite localement.
 - Les images sont publiées par `.github/workflows/release.yml` à la poussée d'une étiquette `vX.Y.Z` (qui doit égaler la

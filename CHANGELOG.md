@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.9.1]
+
+Identité visuelle par défaut et corrections de cohérence.
+
+- Charte graphique : le logo par défaut devient le monogramme « R » sauge et la couleur de marque par défaut passe à la sauge `#2f6b4f` (contraste AA). Les instances qui ont déjà enregistré une couleur ou un logo ne changent pas ; celles qui n'avaient rien enregistré passent du violet à la sauge.
+- Accessibilité : bordures des champs et des cartes de choix à 3:1 minimum (sélecteur de langue public, cartes du prestataire, zone de dépôt du logo).
+- Le rôle Équipe ne voit plus le bouton d'export CSV des clients (il recevait un 403).
+- Éditeur de webhook : événements `booking.paid` et `waitlist.*` listés ; la page Intégrations renvoie aux réglages de l'interface au lieu des variables d'environnement.
+- Titres de pages alignés sur le menu ; README, `.env.example`, `compose.yaml` et documentation corrigés (chemins, format de sauvegarde RDVB3, variables manquantes).
+- Site GitHub Pages, charte graphique (`brand/`) et guide utilisateur FR/EN publiés.
+
 ## [1.9.0]
 
 Corrections de l'audit de sécurité du code et fonctions validées après l'audit 1.8.0.
