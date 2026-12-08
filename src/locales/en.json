@@ -185,7 +185,7 @@
   "am.layout.sobre": "Plain",
   "am.layout.moderne": "Modern (colour banner)",
   "am.layout.minimal": "Minimal",
-  "am.layout_hint": "Logo and colour come from “Customisation”. Table-based layout with inline styles, compatible with common email clients.",
+  "am.layout_hint": "Logo and colour come from “Appearance”. Table-based layout with inline styles, compatible with common email clients.",
   "am.type": "Message type",
   "am.lang": "Language",
   "am.service": "Service reminder",

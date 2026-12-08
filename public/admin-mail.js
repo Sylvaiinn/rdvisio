@@ -26,15 +26,15 @@ async function mailtplPage(el) {
     const c = cur(); c.subject = isDef(subject.value, def().subject) ? "" : subject.value; c.body = isDef(body.value, def().body) ? "" : body.value; c.custom = !!(c.subject || c.body);
     toast(t("am.saved")); fill();
   });
-  const reset = () => { if (!confirm(t("am.reset_confirm"))) return; run(async () => { await api("PUT", "/api/admin/email/template", { type: st.type, lang: st.lang, reset: true }); Object.assign(cur(), { subject: "", body: "", custom: false }); toast(t("am.reset_done")); fill(); }); };
+  const reset = async () => { if (!(await confirmBox(t("am.reset"), `${label(st.type)} : ${t("am.reset_confirm")}`, t("am.reset")))) return; run(async () => { await api("PUT", "/api/admin/email/template", { type: st.type, lang: st.lang, reset: true }); Object.assign(cur(), { subject: "", body: "", custom: false }); toast(t("am.reset_done")); fill(); }); };
   const test = () => run(async () => {
     mount(res, h("p", { class: "muted" }, "…")); const r = await api("POST", "/api/admin/email/test", payload());
     mount(res, r.ok ? h("div", { class: "notice ok" }, icon("check"), t("am.test_sent", { to: r.to })) : h("div", { class: "notice err" }, icon("alert"), t("am.test_failed", { error: r.error })));
   });
   const types = h("div", { class: "chips-row" });
-  const drawTypes = () => mount(types, C.types.map((x) => h("button", { type: "button", class: st.type === x.id ? "primary" : "ghost", style: "border:1px solid var(--line-strong)", on: { click: () => { st.type = x.id; drawTypes(); fill(); } } }, label(x.id))));
+  const drawTypes = () => mount(types, C.types.map((x) => h("button", { type: "button", class: st.type === x.id ? "primary" : "ghost", "aria-pressed": String(st.type === x.id), style: "border:1px solid var(--line-strong)", on: { click: () => { st.type = x.id; drawTypes(); fill(); } } }, label(x.id))));
   drawTypes();
-  const layoutSel = sel("layout", C.layouts.map((l) => [l, t("am.layout." + l)]), C.layout);
+  const layoutSel = sel("layout", C.layouts.map((l) => [l, t("am.layout." + l)]), C.layout); layoutSel.setAttribute("aria-label", t("am.layout"));
   layoutSel.addEventListener("change", () => { st.layout = layoutSel.value; refresh(); });
   const langSel = sel("lang", C.langs.map((l) => [l.code, l.name]), st.lang); langSel.addEventListener("change", () => { st.lang = langSel.value; fill(); });
   const svcSel = sel("service", [["", t("am.service_all")], ...C.services.map((s) => [s.id, s.name])], ""); svcSel.addEventListener("change", () => { st.service = svcSel.value; refresh(); });
@@ -42,8 +42,8 @@ async function mailtplPage(el) {
   mount(el, pageHead(t("am.title"), t("am.subtitle")),
     h("div", { class: "card" }, h("h2", {}, t("am.layout")), h("div", { class: "row fit mid" }, layoutSel, h("button", { class: "primary", on: { click: () => run(async () => { await api("PUT", "/api/admin/settings", { email_layout: layoutSel.value }); C.layout = layoutSel.value; toast(t("am.layout_saved")); }) } }, icon("check"), t("am.save"))), h("p", { class: "muted small" }, t("am.layout_hint"))),
     h("div", { class: "card" }, types, h("div", { class: "row" }, field(t("am.lang"), langSel), field(t("am.service"), svcSel)),
-      h("div", { class: "cols" }, h("div", {}, h("div", { class: "bar" }, h("strong", {}, label(st.type)), status), field(t("am.subject"), subject), field(t("am.body"), body, t("am.body_hint")), h("label", {}, t("am.tokens")), chips,
+      h("div", { class: "cols" }, h("div", {}, h("div", { class: "bar" }, h("strong", {}, label(st.type)), status), field(t("am.subject"), subject), field(t("am.body"), body, t("am.body_hint")), lbl(t("am.tokens")), chips,
         h("div", { class: "row fit" }, h("button", { class: "primary", on: { click: save } }, icon("check"), t("am.save")), h("button", { on: { click: reset } }, icon("repeat"), t("am.reset")), h("button", { disabled: !C.smtp, on: { click: test } }, icon("mail"), t("am.test"))), res),
-        h("div", {}, h("label", {}, t("am.preview")), frame))));
+        h("div", {}, lbl(t("am.preview")), frame))));
   fill();
 }
