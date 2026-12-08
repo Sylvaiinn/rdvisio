@@ -8,8 +8,17 @@ function make(app) {
   const { db, settings, cfg } = app;
   function smtpConfig() {
     const ui = settings.raw("smtp");
-    if (ui) return { host: ui.host, port: ui.port, secure: ui.secure, user: ui.user, pass: ui.pass_enc ? U.decrypt(cfg.secret, ui.pass_enc) : "", from: ui.from, source: "ui" };
+    if (ui) {
+      const pass = ui.pass_enc ? U.tryDecrypt(cfg.secret, ui.pass_enc) : "";
+      if (pass === null) return null; // mot de passe illisible (secret applicatif différent) : SMTP considéré comme non configuré, voir smtpUnreadable()
+      return { host: ui.host, port: ui.port, secure: ui.secure, user: ui.user, pass, from: ui.from, source: "ui" };
+    }
     return cfg.smtp ? { ...cfg.smtp, source: "env" } : null;
+  }
+  /** Réglage SMTP enregistré dont le mot de passe ne peut plus être lu : { host, port, secure, user, from } ou null. */
+  function smtpUnreadable() {
+    const ui = settings.raw("smtp");
+    return ui && ui.pass_enc && U.tryDecrypt(cfg.secret, ui.pass_enc) === null ? { host: ui.host, port: ui.port, secure: ui.secure, user: ui.user, from: ui.from || "" } : null;
   }
   const enqueue = db.prepare("INSERT INTO outbox(to_addr,subject,body,ics,kind,send_after,created_at) VALUES(?,?,?,?,?,?,?)");
 
@@ -22,7 +31,9 @@ function make(app) {
   const kv = (lang) => (k, v) => I.t(lang, "mail.kv", { k, v });
   const locLabel = (lang, loc) => (loc ? I.t(lang, "mail.loc." + loc) : "");
   const LOC = new Proxy({}, { get: (_, loc) => (typeof loc === "string" ? locLabel(L.defLang(), loc) : undefined) });
-  const when = (lang, ms, tz = settings.get("tz")) => I.fmt(lang, ms, tz, { weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short" });
+  // abréviation du fuseau toujours issue de la même locale (CET / CEST / GMT+3) : « UTC+1 » en français et « CET » en anglais se contredisaient
+  const tzAbbr = (ms, tz) => { try { const p = new Intl.DateTimeFormat("en-GB", { timeZone: tz, timeZoneName: "short" }).formatToParts(new Date(ms)).find((x) => x.type === "timeZoneName"); return p ? p.value : tz; } catch { return tz; } };
+  const when = (lang, ms, tz = settings.get("tz")) => I.fmt(lang, ms, tz, { weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" }) + " " + tzAbbr(ms, tz);
   const validTz = (z) => typeof z === "string" && z.length <= 64 && U.validTz(z);
 
   const z = (ms) => new Date(ms).toISOString().replace(/[-:]/g, "").replace(/\.\d+Z/, "Z");
@@ -174,7 +185,9 @@ function make(app) {
     const unsub = x.unsub || (x.link && kind === "joined" && x.link);
     const date = /^\d{4}-\d{2}-\d{2}$/.test(w.date) ? I.fmt(lang, U.zonedToUtc(+w.date.slice(0, 4), +w.date.slice(5, 7), +w.date.slice(8), 12, 0, tz), tz, { weekday: "long", day: "numeric", month: "long", year: "numeric" }) : w.date;
     const seats = (w.seats || 1) > 1 ? " " + I.t(lang, "wlm.seats", { n: w.seats }) : "";
-    const vars = { brand: brand(), name: w.name, service: service.name, date, seats };
+    // créneau précis retenu (mode « premier inscrit ») : l'heure figure dans le courriel
+    const at = kind === "offered" && w.slot_start != null ? I.t(lang, "wlm.at", { time: I.fmt(lang, w.slot_start, tz, { hour: "2-digit", minute: "2-digit" }) }) : "";
+    const vars = { brand: brand(), name: w.name, service: service.name, date, seats, at };
     const pn = w.resource_id != null ? (db.prepare("SELECT name FROM resources WHERE id=?").get(w.resource_id) || {}).name : null;
     const provLine = pn ? [I.t(lang, "wlm.provider", { name: pn })] : [];
     const unsubAction = unsub ? [{ label: I.t(lang, "wlm.unsub"), url: unsub }] : [];
@@ -204,6 +217,8 @@ function make(app) {
       for (const h of hours) {
         if (raw.start_ts > now + h * 3600000 || sent.get(raw.id, h)) continue;
         db.prepare("INSERT OR IGNORE INTO reminders_sent(booking_id,hours) VALUES(?,?)").run(raw.id, h);
+        // réservation (ou déplacement) faite après le début de la fenêtre de ce rappel : le client vient d'être prévenu, on le marque envoyé sans l'envoyer
+        if ((raw.updated_at || raw.created_at || 0) > raw.start_ts - h * 3600000) continue;
         // réservation tardive : si un rappel plus proche est déjà dans sa fenêtre, on n'envoie que celui-là
         if (hours.some((x) => x < h && raw.start_ts <= now + x * 3600000)) continue;
         const b = app.bookings.view(raw);
@@ -230,6 +245,6 @@ function make(app) {
   }
   function purge() { db.prepare("DELETE FROM outbox WHERE created_at < ?").run(Date.now() - 30 * 864e5); }
 
-  return { smtpConfig, requeueSkipped: () => db.prepare("UPDATE outbox SET status='pending', last_error=NULL WHERE status='skipped' AND created_at > ?").run(Date.now() - 3 * 864e5).changes, compose, plain, template, values, detailRows, layoutOpts, bookingConfirmation, bookingPending, paymentExtra, bookingCancelled, bookingMoved, bookingClosureNotice, notifyWaitlist, waitlistMail, reminders, flush, ics, icsFeed, queue, purge, pending: () => num(db.prepare("SELECT COUNT(*) c FROM outbox WHERE status='pending'").get().c) };
+  return { smtpConfig, smtpUnreadable, requeueSkipped: () => db.prepare("UPDATE outbox SET status='pending', last_error=NULL WHERE status='skipped' AND created_at > ?").run(Date.now() - 3 * 864e5).changes, compose, plain, template, values, detailRows, layoutOpts, bookingConfirmation, bookingPending, paymentExtra, bookingCancelled, bookingMoved, bookingClosureNotice, notifyWaitlist, waitlistMail, reminders, flush, ics, icsFeed, queue, purge, pending: () => num(db.prepare("SELECT COUNT(*) c FROM outbox WHERE status='pending'").get().c) };
 }
 module.exports = { make };

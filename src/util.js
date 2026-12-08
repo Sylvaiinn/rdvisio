@@ -83,6 +83,9 @@ function decrypt(secret, blob) {
   return Buffer.concat([d.update(Buffer.from(ct, "base64url")), d.final()]).toString("utf8");
 }
 
+/** Déchiffrement tolérant : null si le secret applicatif a changé ou si la valeur est altérée (jamais d'exception). */
+function tryDecrypt(secret, blob) { try { return decrypt(secret, blob); } catch { return null; } }
+
 /* ---------- fuseaux horaires (Intl, sans dépendance) ---------- */
 const dtfCache = new Map();
 function dtf(tz) {
@@ -129,8 +132,19 @@ function weekdayOf(p) { return new Date(Date.UTC(p.y, p.m - 1, p.d)).getUTCDay()
 
 /* ---------- divers ---------- */
 const EMAIL_RE = /^[^\s@<>()",;:]+@[^\s@<>()",;:]+\.[^\s@<>()",;:]{2,}$/;
+/** Adresse prête pour SMTP sans SMTPUTF8 : partie locale ASCII exigée (400 sinon), domaine converti en punycode. */
+function asciiEmail(e) {
+  const i = e.lastIndexOf("@"), local = e.slice(0, i), domain = e.slice(i + 1);
+  if (/[^\x00-\x7f]/.test(local)) throw new HttpError(400, "err.email_ascii");
+  const d = /[^\x00-\x7f]/.test(domain) ? require("node:url").domainToASCII(domain) : domain;
+  if (!d) throw new HttpError(400, "err.email_invalid");
+  return local + "@" + d;
+}
 const validEmail = (e) => typeof e === "string" && e.length <= 254 && EMAIL_RE.test(e);
-const clean = (s, max = 500) => (typeof s === "string" ? s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").trim().slice(0, max) : "");
+// contrôles C0, et contrôles bidirectionnels (U+061C, U+200E/F, U+202A-E, U+2066-9) qui permettent d'usurper un affichage
+const clean = (s, max = 500) => (typeof s === "string" ? s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "").trim().slice(0, max) : "");
+/** Comme clean, mais refuse (400) un texte trop long au lieu de le tronquer en silence. */
+function cleanStrict(s, max, errKey) { const v = clean(s, 1000000); if (v.length > max) throw new HttpError(400, errKey, undefined, { max }); return v; }
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 /** `message` est soit un texte, soit une clé `err.xxx` : `e.message` porte alors la version française (appels internes, MCP), `e.key` la clé que le serveur HTTP traduit selon la langue de la requête. */
 class HttpError extends Error {
@@ -142,4 +156,4 @@ class HttpError extends Error {
 }
 const csvCell = (v) => { let s = String(v ?? ""); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return /[",\n\r;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 
-module.exports = { b64u, rand, sha256, hmac, safeEqual, hashPassword, verifyPassword, passwordProblem, totpAt, totpVerify, newTotpSecret, b32enc, b32dec, encrypt, decrypt, localParts, tzOffsetMin, zonedToUtc, validTz, dateStr, parseDate, addDays, weekdayOf, pad, validEmail, clean, esc, HttpError, csvCell };
+module.exports = { b64u, rand, sha256, hmac, safeEqual, hashPassword, verifyPassword, passwordProblem, totpAt, totpVerify, newTotpSecret, b32enc, b32dec, encrypt, decrypt, tryDecrypt, localParts, tzOffsetMin, zonedToUtc, validTz, dateStr, parseDate, addDays, weekdayOf, pad, validEmail, clean, esc, HttpError, csvCell, cleanStrict, asciiEmail };

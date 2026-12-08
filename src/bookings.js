@@ -49,12 +49,14 @@ function make(app) {
   function create(ctx, input, opts = {}) {
     const service = typeof input.service === "object" ? input.service : getService.get(input.serviceId);
     if (!service || !service.active) throw new U.HttpError(404, "err.service_not_found");
-    const name = U.clean(input.name, 120), email = U.clean(input.email, 254).toLowerCase();
+    const name = U.cleanStrict(input.name, 120, "err.name_too_long");
     if (name.length < 2) throw new U.HttpError(400, "err.name_required");
-    if (!U.validEmail(email)) throw new U.HttpError(400, "err.email_invalid");
-    const phone = U.clean(input.phone || "", 30);
+    const email0 = U.clean(input.email, 254).toLowerCase();
+    if (!U.validEmail(email0)) throw new U.HttpError(400, "err.email_invalid");
+    const email = U.asciiEmail(email0);
+    const phone = U.cleanStrict(input.phone || "", 30, "err.phone_too_long");
     if (service.require_phone && !opts.force && phone.length < 6) throw new U.HttpError(400, "err.phone_required");
-    const notes = U.clean(input.notes || "", 2000);
+    const notes = U.cleanStrict(input.notes || "", 2000, "err.notes_too_long");
     // consentement « message court » : enregistré seulement si la fonction est active ET le numéro est utilisable (sinon refus net)
     const smsConsent = input.smsConsent === true && settings.get("sms_enabled");
     if (smsConsent && !app.sms.normalizePhone(phone)) throw new U.HttpError(400, "err.sms_phone");
@@ -63,6 +65,7 @@ function make(app) {
     for (const q of qs) {
       const v = U.clean(String((input.answers || {})[q.id] ?? ""), 1000);
       if (q.required && !v && !opts.force) throw new U.HttpError(400, "err.answer_required", undefined, { label: q.label });
+      if (v && q.type === "select" && !opts.force && !(q.options || []).includes(v)) throw new U.HttpError(400, "err.answer_invalid", undefined, { label: q.label });
       if (v) answers[q.id] = v;
     }
     const start = Math.floor(+input.start);
@@ -112,6 +115,7 @@ function make(app) {
     if (!b) throw new U.HttpError(404, "err.booking_not_found");
     if (b.status !== "confirmed" && b.status !== "pending_payment") throw new U.HttpError(409, "err.booking_inactive");
     if (opts.byClient) {
+      if (b.start_ts < Date.now()) throw new U.HttpError(409, "err.booking_past");
       const limit = P.cancelLimitHours(getService.get(b.service_id), settings);
       if (limit && b.start_ts - Date.now() < limit * 3600000) throw new U.HttpError(403, "err.cancel_too_late", undefined, { limit });
     }
@@ -137,9 +141,11 @@ function make(app) {
     start = Math.floor(+start);
     if (!Number.isFinite(start)) throw new U.HttpError(400, "err.slot_invalid");
     if (opts.byClient) {
+      if (b.start_ts < Date.now()) throw new U.HttpError(409, "err.booking_past");
       const limit = P.cancelLimitHours(service, settings);
       if (limit && b.start_ts - Date.now() < limit * 3600000) throw new U.HttpError(403, "err.move_too_late", undefined, { limit });
     }
+    if (start === b.start_ts) return getById(id); // même créneau : rien à faire, ni séquence ni courriel
     const oldRids = ridsOf(b);
     tx(db, () => {
       const pinned = pinnedResource(b, service, opts);
@@ -217,9 +223,10 @@ function make(app) {
     return rows.map((r) => view(r));
   }
 
-  function stats(from, to) {
+  function stats(from, to, allowedServices = null) {
     const tz = settings.get("tz");
-    const rows = db.prepare("SELECT status,start_ts,service_id FROM bookings WHERE start_ts >= ? AND start_ts < ?").all(from, to);
+    let rows = db.prepare("SELECT status,start_ts,service_id FROM bookings WHERE start_ts >= ? AND start_ts < ?").all(from, to);
+    if (allowedServices) rows = rows.filter((r) => allowedServices.includes(r.service_id));
     const by = { confirmed: 0, pending_payment: 0, done: 0, noshow: 0, cancelled: 0 };
     const weekday = [0, 0, 0, 0, 0, 0, 0], hours = Array(24).fill(0), perService = {};
     for (const r of rows) {

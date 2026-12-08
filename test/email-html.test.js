@@ -188,7 +188,7 @@ test("rappel : global par langue, puis propre au service", async () => {
   r = await t.api("PATCH", "/api/admin/services/" + svc2.id, { reminder_tpl: { fr: { subject: "x", body: "{{pirate}}" } } }, S);
   assert.equal(r.status, 400);
   for (const [who, bk] of [["rem1@example.org", b1], ["rem2@example.org", b2]]) {
-    t.app.db.prepare("UPDATE bookings SET start_ts=? WHERE ref=?").run(Date.now() + 90 * 60000, bk.ref);
+    t.app.db.prepare("UPDATE bookings SET start_ts=?, created_at=?, updated_at=? WHERE ref=?").run(Date.now() + 90 * 60000, Date.now() - 48 * 3600000, Date.now() - 48 * 3600000, bk.ref); // réservée il y a 2 jours
   }
   t.app.db.prepare("DELETE FROM reminders_sent").run();
   t.app.mail.reminders();

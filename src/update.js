@@ -141,6 +141,7 @@ function make(app, opts = {}) {
       updater_mounted: ready,
       can_update: ready && available && !!user && user.role === "owner" && !busy(),
       updater: ready ? updaterStatus() : null,
+      backup: { auto: !!cfg.backupAuto, encrypted: !!cfg.backupKey, last: require("./backup").lastBackup(cfg) }, // { at, name, encrypted } ou null
     };
   }
 

@@ -137,6 +137,9 @@ test("rappels non envoyés tant que non payé, puis envoyés après paiement ; c
   // la page de gestion n'affiche plus de paiement et l'ICS est disponible
   const g = (await t.api("GET", `/api/public/bookings/${r.json.token}`)).json.booking;
   assert.equal(g.payment, null); assert.equal((await t.api("GET", `/booking/${r.json.token}/ics`)).status, 200);
+  // 1 h 30 plus tard : la fenêtre du rappel de 2 h est ouverte et le paiement date d'avant
+  const later = Date.now() + 90 * 60000;
+  t.app.db.prepare("UPDATE bookings SET start_ts=?, end_ts=?, block_start=?, block_end=?, updated_at=? WHERE id=?").run(later, later + 3600000, later, later + 3600000, Date.now() - 3 * 3600000, id);
   t.app.mail.reminders();
   assert.ok(mails(email, "reminder").length >= 1);
   // le jeton du courriel est bien celui du client

@@ -39,7 +39,7 @@ rdv.example.org {
 
 **Acompte / paiement par lien externe** (désactivé par défaut) : l'admin colle un lien de paiement https par service ; la réservation reste « en attente de paiement » (créneau libéré après un délai réglable) jusqu'au bouton « Marquer comme payé » ou à un webhook signé `POST /api/public/payment/confirm` (en-têtes `X-Payment-Timestamp` en secondes et `X-Payment-Signature` = HMAC-SHA256 hex de `<timestamp>.<corps>`, secret généré dans Réglages). L'application ne contient aucun code ni clé de fournisseur.
 
-Hors périmètre de cette version : traitement des paiements (aucun fournisseur intégré), SMS, traduction anglaise, synchronisation bidirectionnelle avec Google/Outlook (lecture seule via le flux iCal), multi-établissements, application mobile native.
+Hors périmètre de cette version : traitement des paiements (aucun fournisseur intégré), synchronisation bidirectionnelle avec Google/Outlook (lecture seule via le flux iCal), multi-établissements, application mobile native.
 
 ## Connexion par SSO ou Google
 
@@ -129,17 +129,18 @@ Webhooks : `booking.created`, `booking.cancelled`, `booking.moved`, `booking.sta
 
 ## Exploitation
 
-- **Sauvegarde** : automatique une fois par jour dans `/data/backups` (14 conservées, chiffrée si `BACKUP_KEY`). À la main : `docker compose exec rdv node src/cli.js backup`. Copiez ce dossier **hors de la machine**.
-- **Restauration** : arrêter le service ; `docker compose run --rm rdv node src/cli.js decrypt-backup /data/backups/rdv-….db.enc /data/rdv.db` (ou copier le `.db` en clair) ; supprimer `rdv.db-wal` et `rdv.db-shm` ; redémarrer. Testez-la avant d'en avoir besoin.
+- **Sauvegarde** : automatique, dans `/data/backups` : au démarrage si la dernière a plus de 24 h, puis contrôle toutes les heures (14 conservées par type, chiffrée si `BACKUP_KEY` ; sans clé, elle est écrite **en clair** et un avertissement est journalisé). La date de la dernière sauvegarde figure dans Administration → À propos (`GET /api/admin/update`, champ `backup`). À la main : `docker compose exec rdv node src/cli.js backup`. Copiez ce dossier **hors de la machine**.
+- **Secret applicatif** : les mots de passe SMTP, secrets 2FA, SSO, webhooks et URL de calendriers sont chiffrés avec le fichier `/data/.secret` (ou la variable `APP_SECRET`). **Il n'est pas dans la sauvegarde** : conservez-le séparément, avec la clé `BACKUP_KEY`. Sans lui, la base se restaure et les rendez-vous restent lisibles, mais chaque secret enregistré est « illisible » et doit être ressaisi (l'interface le signale, `/healthz` répond 503, une connexion avec double authentification est refusée tant qu'un administrateur n'a pas lancé `reset-totp`).
+- **Restauration** : 1) arrêter le service ; 2) remettre en place `/data/.secret` d'origine (ou la même valeur d'`APP_SECRET`) ; 3) `docker compose run --rm rdv node src/cli.js decrypt-backup /data/backups/rdv-….db.enc /data/rdv.db` avec la même `BACKUP_KEY` (ajoutez `--force` pour remplacer un `rdv.db` existant : sans cette option la commande refuse d'écraser ; les fichiers `-wal` et `-shm` de la cible sont supprimés automatiquement), ou copier un `.db` en clair ; 4) redémarrer et vérifier la connexion et les rendez-vous. Testez-la avant d'en avoir besoin.
 - **Mot de passe perdu** : `echo 'NouveauMotDePasse42' | docker compose exec -T rdv node src/cli.js reset-password moi@example.org` ; double authentification perdue : `… reset-totp moi@example.org`. Accès de secours si le SSO tombe : `create-owner`.
 - **Mise à jour** : `git pull && docker compose up -d --build`. Les migrations de base sont automatiques et ne vont que vers l'avant : sauvegardez avant.
-- **Santé** : `GET /healthz`. Journaux : une ligne JSON par événement sur la sortie standard (`type: http | audit | start | error`).
+- **Santé** : `GET /healthz` (200 ; 503 si la configuration ne se lit pas ou si un secret enregistré est illisible, détail dans les journaux). Journaux : une ligne JSON par événement sur la sortie standard (`type: http | audit | start | error`).
 
 ## Développement
 
 ```bash
 node --version      # 22.13 ou plus (node:sqlite)
-npm test            # 165 tests : moteur de créneaux, fuseaux, auth, TOTP, MCP, webhooks, sauvegarde
+npm test            # 246 tests : moteur de créneaux, fuseaux, auth, TOTP, MCP, webhooks, sauvegarde
 DATA_DIR=./data PORT=3000 node src/server.js
 ```
 

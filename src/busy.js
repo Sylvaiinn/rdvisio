@@ -292,13 +292,13 @@ function make(app) {
   const allowPrivate = () => !!settings.get("busy_allow_private");
   const nextAt = new Map(), inflight = new Set();
   let running = false;
-  const urlOf = (row) => U.decrypt(cfg.secret, row.url_enc);
+  const urlOf = (row) => { const u = U.tryDecrypt(cfg.secret, row.url_enc); if (u === null) throw new BusyError("Adresse illisible, ressaisissez-la."); return u; };
   const mask = (url) => { try { const u = new URL(url.replace(/^webcals?:/i, "https:")); return `${u.protocol}//${u.host}/••••`; } catch { return "••••"; } };
   const staleOf = (row) => settings.get("busy_enabled") && !!row.active && Date.now() - (row.last_sync || row.created_at) > 3 * freqMs();
 
   function view(row) {
-    let url_masked = "••••"; try { url_masked = mask(urlOf(row)); } catch {}
-    return { id: row.id, label: row.label, resource_id: row.resource_id, active: !!row.active, url_masked, has_url: true, created_at: row.created_at, last_sync: row.last_sync, last_attempt: row.last_attempt, last_status: row.last_status, last_error: row.last_error, last_count: row.last_count, stale: staleOf(row) };
+    let url_masked = "••••", url_unreadable = false; try { url_masked = mask(urlOf(row)); } catch { url_unreadable = true; }
+    return { url_unreadable, id: row.id, label: row.label, resource_id: row.resource_id, active: !!row.active, url_masked, has_url: true, created_at: row.created_at, last_sync: row.last_sync, last_attempt: row.last_attempt, last_status: row.last_status, last_error: row.last_error, last_count: row.last_count, stale: staleOf(row) };
   }
   const get = (id) => db.prepare("SELECT * FROM calendars_external WHERE id=?").get(id);
   const list = () => db.prepare("SELECT * FROM calendars_external ORDER BY id").all().map(view);

@@ -53,6 +53,8 @@ test("file d'e-mails : envoi réel via le serveur factice, puis rappels", async 
     const start = Math.ceil((Date.now() + 90 * 60000) / (30 * 60000)) * 30 * 60000;
     const r = await t.api("POST", "/api/admin/bookings", { serviceId: svc.id, start, name: "Eve", email: "eve@example.org", force: true }, S);
     assert.equal(r.status, 201, r.text);
+    // réservé il y a 3 h (sinon : réservation tardive, aucun rappel, voir fix-srv.test.js)
+    t.app.db.prepare("UPDATE bookings SET created_at=?, updated_at=?").run(Date.now() - 3 * 3600000, Date.now() - 3 * 3600000);
     t.app.mail.reminders();
     const reminders = t.app.db.prepare("SELECT * FROM outbox WHERE kind='reminder'").all();
     assert.equal(reminders.length, 1, "un seul rappel pour une réservation tardive");

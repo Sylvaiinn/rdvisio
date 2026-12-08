@@ -26,6 +26,7 @@ function build(overrides = {}) {
   app.auth = require("./auth").make(app);
   app.update = require("./update").make(app);
   app.sso = require("./sso").make(app);
+  app.secrets = require("./secrets").make(app);
   const router = createRouter();
   require("./routes-public").register(app, router);
   app.payment.register(router);
@@ -48,7 +49,14 @@ function build(overrides = {}) {
     every(60000, () => app.busy.tick());
     every(3600000, () => { app.audit.purge(); app.mail.purge(); app.hooks.purge(); app.sms.purge(); app.limiter.gc(); });
     every(86400000, () => app.rgpd.purge());
-    if (cfg.backupAuto) every(86400000, () => require("./backup").backup(app));
+    if (cfg.backupAuto) {
+      // sauvegarde au démarrage si la dernière a plus de 24 h, puis contrôle toutes les heures (un redémarrage fréquent ne repousse plus la sauvegarde)
+      const B = require("./backup");
+      if (!cfg.backupKey) process.stderr.write(JSON.stringify({ type: "backup_warning", message: "BACKUP_KEY non défini : les sauvegardes automatiques sont écrites en clair" }) + "\n");
+      const due = () => { const f = B.backupIfDue(app); if (f) process.stdout.write(JSON.stringify({ type: "backup", ts: new Date().toISOString(), file: require("node:path").basename(f) }) + "\n"); };
+      every(3600000, due);
+      setImmediate(() => { try { due(); } catch (e) { process.stderr.write(JSON.stringify({ type: "job_error", error: String(e.message) }) + "\n"); } });
+    }
     app.server.listen(cfg.port, cfg.host, () => res(app.server.address().port));
   });
   app.stop = () => new Promise((res) => { timers.forEach(clearInterval); app.server.close(() => { try { db.close(); } catch {} res(); }); app.server.closeAllConnections && app.server.closeAllConnections(); });

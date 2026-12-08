@@ -133,7 +133,8 @@ function make(app) {
     if (!ok) { if (!u) crypto.scryptSync("x", "y", 64); failed(c.ip, email); audit.log({ actorType: "public", ip: c.ip, label: email }, "auth.login_failed", {}, { reason: "credentials" }); throw new U.HttpError(401, "Identifiants incorrects."); }
     if (u.totp_enabled) {
       if (!totp) throw Object.assign(new U.HttpError(401, "Code à deux facteurs requis."), { extra: { totp_required: true } });
-      const secret = U.decrypt(cfg.secret, u.totp_secret);
+      const secret = U.tryDecrypt(cfg.secret, u.totp_secret);
+      if (secret === null) { audit.log({ actorType: "public", ip: c.ip, label: email }, "auth.login_failed", {}, { reason: "totp_unreadable" }); throw new U.HttpError(401, "Le secret de la double authentification de ce compte est illisible (secret applicatif différent de celui d'origine). Demandez à un administrateur de la désactiver (commande reset-totp), puis réactivez-la."); }
       if (!U.totpVerify(secret, totp) && !useRecovery(u, totp)) { failed(c.ip, email); audit.log({ actorType: "public", ip: c.ip, label: email }, "auth.login_failed", {}, { reason: "totp" }); throw new U.HttpError(401, "Code à deux facteurs incorrect."); }
     }
     attempts.clear("login:u:" + email);

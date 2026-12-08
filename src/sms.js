@@ -27,8 +27,10 @@ function make(app) {
   const { db, settings, cfg, audit } = app;
   const store = () => settings.raw("sms") || {};
   const tplStore = () => settings.raw("sms_templates") || {};
-  const secretOf = (c) => (c.secret_enc ? U.decrypt(cfg.secret, c.secret_enc) : "");
-  const enabled = () => !!settings.get("sms_enabled") && !!store().url;
+  const secretOf = (c) => (c.secret_enc ? U.tryDecrypt(cfg.secret, c.secret_enc) ?? "" : "");
+  const secretUnreadable = () => { const c = store(); return !!c.secret_enc && U.tryDecrypt(cfg.secret, c.secret_enc) === null; };
+  // secret de signature illisible : envoi suspendu (un message mal signé serait refusé par le récepteur) jusqu'à ressaisie
+  const enabled = () => !!settings.get("sms_enabled") && !!store().url && !secretUnreadable();
 
   /** Modèle effectif : texte d'usine de la langue < modèle de l'établissement. */
   function template(type, lang) {
@@ -110,14 +112,14 @@ function make(app) {
     settings.put("sms", { url, secret_enc });
     return view();
   }
-  const view = () => { const c = store(); return { url: c.url || "", secret_set: !!c.secret_enc }; };
+  const view = () => { const c = store(), bad = secretUnreadable(); return { url: c.url || "", secret_set: !!c.secret_enc && !bad, ...(bad ? { secret_unreadable: true, message: "Secret illisible, ressaisissez-le." } : {}) }; };
 
   /** Envoi de test immédiat vers un numéro saisi (hors file, hors consentement : c'est le numéro de l'administrateur). */
   async function test(to, text, lang) {
     const n = normalizePhone(to);
     if (!n) throw new U.HttpError(400, "err.sms_phone");
     const c = store();
-    if (!settings.get("sms_enabled") || !c.url) throw new U.HttpError(409, "err.sms_not_ready");
+    if (!settings.get("sms_enabled") || !c.url || secretUnreadable()) throw new U.HttpError(409, "err.sms_not_ready");
     try {
       const code = await send(c.url, secretOf(c), { to: n, text, lang, event: "test", booking_ref: "TEST" });
       return { ok: code >= 200 && code < 300, http_code: code };
@@ -125,7 +127,7 @@ function make(app) {
   }
   const queue = () => db.prepare("SELECT id,ref,event,status,attempts,http_code,error,created_at FROM sms_queue ORDER BY id DESC LIMIT 50").all();
 
-  return { TYPES, MAX_LEN, normalizePhone, template, normalizeText, render, compose, notify, deliver, forget, purge, setConfig, view, test, queue, enabled,
+  return { secretUnreadable, TYPES, MAX_LEN, normalizePhone, template, normalizeText, render, compose, notify, deliver, forget, purge, setConfig, view, test, queue, enabled,
     pending: () => num(db.prepare("SELECT COUNT(*) c FROM sms_queue WHERE status='pending'").get().c) };
 }
 module.exports = { make, normalizePhone, TYPES, MAX_LEN };

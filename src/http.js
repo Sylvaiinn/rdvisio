@@ -40,14 +40,40 @@ function clientIp(req, trust) {
   return (idx >= 0 ? xff[idx] : direct).replace(/^::ffff:/, "");
 }
 
+const DRAIN_MAX = 16 * 1024 * 1024; // au-delà, on coupe : on ne lit pas indéfiniment un envoi démesuré
+/** Corps limité à `limit` octets. Un corps trop gros est lu (et jeté) jusqu'au bout, puis refusé en 413 : couper la connexion en cours d'envoi donnait ECONNRESET au client. */
 function readBody(req, limit = 262144) {
   return new Promise((res, rej) => {
-    let n = 0; const chunks = [];
-    req.on("data", (c) => { n += c.length; if (n > limit) { rej(new U.HttpError(413, "err.body_too_large")); req.destroy(); } else chunks.push(c); });
-    req.on("end", () => res(Buffer.concat(chunks)));
+    let n = 0, over = false; const chunks = [];
+    req.on("data", (c) => {
+      n += c.length;
+      if (over) { if (n > DRAIN_MAX) { rej(new U.HttpError(413, "err.body_too_large")); req.destroy(); } return; }
+      if (n > limit) { over = true; chunks.length = 0; } else chunks.push(c);
+    });
+    req.on("end", () => (over ? rej(new U.HttpError(413, "err.body_too_large")) : res(Buffer.concat(chunks))));
     req.on("error", rej);
   });
 }
+
+/* ---------- compression (node:zlib) ---------- */
+const zlib = require("node:zlib");
+const COMPRESSIBLE = /^(text\/|application\/(json|javascript|manifest\+json)|image\/svg\+xml)/;
+const MIN_COMPRESS = 1024;
+/** Encodage accepté par le client : br, puis gzip ; null sinon (q=0 refuse). */
+function pickEncoding(header) {
+  const ok = new Set();
+  for (const part of String(header || "").split(",")) {
+    const [name, ...ps] = part.trim().toLowerCase().split(";");
+    const q = ps.map((x) => /^\s*q\s*=\s*([\d.]+)\s*$/.exec(x)).find(Boolean);
+    if ((q ? parseFloat(q[1]) : 1) > 0) ok.add(name);
+  }
+  return ok.has("br") ? "br" : ok.has("gzip") ? "gzip" : null;
+}
+const compress = (enc, buf, quality) => (enc === "br"
+  ? zlib.brotliCompressSync(buf, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: quality, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: buf.length } })
+  : zlib.gzipSync(buf, { level: Math.min(quality, 9) }));
+/** If-None-Match : liste d'étiquettes (faibles ou fortes) ou *. */
+const etagMatch = (header, etag) => { if (!header) return false; const h = String(header).trim(); return h === "*" || h.split(",").some((x) => x.trim().replace(/^W\//, "") === etag); };
 
 function cookies(req) {
   const o = {};
@@ -87,12 +113,19 @@ function createApp(app, router) {
           try { return `${q}/static/${name}?v=${U.sha256(fs.readFileSync(path.join(publicDir, name))).slice(0, 10)}${q}`; } catch { return m; }
         }));
       }
-      ent = { buf, type: MIME[path.extname(file)] || "application/octet-stream", etag: '"' + U.sha256(buf).slice(0, 16) + '"' };
+      const type = MIME[path.extname(file)] || "application/octet-stream";
+      ent = { buf, type, etag: '"' + U.sha256(buf).slice(0, 16) + '"', ver: U.sha256(buf).slice(0, 10), packed: {}, compressible: COMPRESSIBLE.test(type) && buf.length >= MIN_COMPRESS };
       staticCache.set(file, ent);
     }
-    if (c.req.headers["if-none-match"] === ent.etag) { c.res.writeHead(304, { etag: ent.etag }); return c.res.end(); }
-    c.res.writeHead(200, { "content-type": ent.type, "content-length": ent.buf.length, etag: ent.etag, "cache-control": "no-cache", ...extra });
-    c.res.end(ent.buf);
+    // ressource versionnée (?v=<empreinte du contenu>, posée par les pages HTML) : cache long ; sinon revalidation par ETag
+    const versioned = path.extname(file) !== ".html" && c.query.v === ent.ver;
+    const enc = ent.compressible ? pickEncoding(c.req.headers["accept-encoding"]) : null;
+    let body = ent.buf, etag = ent.etag;
+    if (enc) { body = ent.packed[enc] || (ent.packed[enc] = compress(enc, ent.buf, 9)); etag = ent.etag.slice(0, -1) + "-" + enc + '"'; }
+    const h = { etag, "cache-control": versioned ? "public, max-age=31536000, immutable" : "no-cache", ...(ent.compressible ? { vary: "Accept-Encoding" } : {}) };
+    if (etagMatch(c.req.headers["if-none-match"], etag)) { c.res.writeHead(304, h); return c.res.end(); }
+    c.res.writeHead(200, { "content-type": ent.type, "content-length": body.length, ...h, ...(enc ? { "content-encoding": enc } : {}), ...extra });
+    c.res.end(body);
   }
 
   const server = http.createServer(async (req, res) => {
@@ -101,7 +134,28 @@ function createApp(app, router) {
     const c = {
       req, res, url, query: Object.fromEntries(url.searchParams), params: {}, body: null, ip: clientIp(req, cfg.trustProxy), headers: req.headers, cookies: cookies(req),
       setHeaders: {}, user: null, token: null, session: null, lang: I.normalize(req.headers["x-lang"]) || I.normalize(url.searchParams.get("lang")) || I.negotiate(req.headers["accept-language"], app.L ? app.L.defLang() : "fr"),
-      json(status, obj) { const b = JSON.stringify(obj); res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...this.setHeaders }); res.end(b); },
+      json(status, obj, extra = {}) {
+        let b = Buffer.from(JSON.stringify(obj));
+        const h = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...this.setHeaders, ...extra };
+        // compression des réponses GET volumineuses (pas /api/admin/me : il porte le jeton CSRF)
+        if (req.method === "GET" && url.pathname !== "/api/admin/me") {
+          h.vary = [h.vary, "Accept-Encoding"].filter(Boolean).join(", ");
+          const enc = b.length >= MIN_COMPRESS ? pickEncoding(req.headers["accept-encoding"]) : null;
+          if (enc) { b = compress(enc, b, 4); h["content-encoding"] = enc; }
+        }
+        h["content-length"] = b.length;
+        res.writeHead(status, h); res.end(b);
+      },
+      /** JSON avec ETag et revalidation (« no-cache ») : 304 si le client a déjà ce contenu. */
+      jsonEtag(status, obj) {
+        const raw = JSON.stringify(obj), etag = '"' + U.sha256(raw).slice(0, 16) + '"';
+        const h = { etag, "cache-control": "no-cache", vary: "Accept-Encoding" };
+        if (etagMatch(req.headers["if-none-match"], etag) || etagMatch(req.headers["if-none-match"], etag.slice(0, -1) + "-br\"") || etagMatch(req.headers["if-none-match"], etag.slice(0, -1) + "-gzip\"")) { res.writeHead(304, h); return res.end(); }
+        const enc = Buffer.byteLength(raw) >= MIN_COMPRESS ? pickEncoding(req.headers["accept-encoding"]) : null;
+        let b = Buffer.from(raw);
+        if (enc) { b = compress(enc, b, 4); h["content-encoding"] = enc; h.etag = etag.slice(0, -1) + "-" + enc + '"'; }
+        res.writeHead(status, { "content-type": "application/json; charset=utf-8", "content-length": b.length, ...this.setHeaders, ...h }); res.end(b);
+      },
       text(status, s, type = "text/plain; charset=utf-8", extra = {}) { res.writeHead(status, { "content-type": type, "cache-control": "no-store", ...this.setHeaders, ...extra }); res.end(s); },
       redirect(loc, status = 302) { res.writeHead(status, { location: loc, ...this.setHeaders }); res.end(); },
       file(f, extra) { serveFile(this, f, { ...this.setHeaders, ...extra }); },
@@ -138,6 +192,7 @@ function createApp(app, router) {
       if (st >= 500) process.stderr.write(JSON.stringify({ type: "error", path: url.pathname, error: String(e && e.stack || e) }) + "\n");
       const msg = st >= 500 ? I.t(c.lang, "err.internal") : e.key ? I.t(c.lang, e.key, e.vars) : e.message;
       if (e.retryAfter) c.setHeaders["retry-after"] = String(e.retryAfter);
+      if (st === 413) c.setHeaders.connection = "close";
       if (/^\/(api|mcp|ical)/.test(url.pathname)) c.json(st, { error: msg, ...(e.extra || {}) });
       else c.text(st, `<!doctype html><html lang="${c.lang}"><meta charset=utf-8><title>${st}</title><link rel=stylesheet href=/static/app.css><main class=card><h1>${st}</h1><p>${U.esc(msg)}</p><p><a href=/>←</a></p></main>`, "text/html; charset=utf-8");
     }

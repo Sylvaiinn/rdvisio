@@ -40,12 +40,17 @@ function make(app) {
 
   /** Inscription. Retourne { entry, created }. */
   function join(ctx, service, { date, name, email, seats = 1, lang, provider }) {
-    email = lc(email); name = U.clean(name, 120);
+    email = lc(email); name = U.cleanStrict(name, 120, "err.name_too_long");
     if (!U.validEmail(email) || name.length < 2 || !U.parseDate(date)) throw new U.HttpError(400, "err.invalid_info");
+    email = U.asciiEmail(email);
+    if (date < dateOf(Date.now())) throw new U.HttpError(400, "err.waitlist_past");
     seats = Number(seats || 1);
     const maxSeats = Math.max(1, Math.min(service.max_seats || 1, service.capacity || 1));
     if (!Number.isInteger(seats) || seats < 1 || seats > maxSeats) throw new U.HttpError(400, "err.seats_invalid");
     const resId = app.slots.hasChoice(provider) ? app.slots.provider(service, provider) : null;
+    // la liste d'attente ne concerne que les jours complets (aucun créneau libre pour ce nombre de places, au moins un créneau pris)
+    const day = app.slots.getAllSlots(service, date, 1, { seats, onlyResource: resId || undefined });
+    if (day.free.length || !day.full.length) throw new U.HttpError(400, "err.waitlist_not_full");
     const dup = db.prepare("SELECT * FROM waitlist WHERE service_id=? AND date=? AND email=? COLLATE NOCASE AND resource_id IS ? AND (status='waiting' OR (status='offered' AND expires_at IS NOT NULL))").get(service.id, date, email, resId);
     if (dup) return { entry: dup, created: false };
     const r = db.prepare("INSERT INTO waitlist(service_id,date,name,email,created_at,seats,status,lang,resource_id) VALUES(?,?,?,?,?,?,'waiting',?,?)").run(service.id, date, name, email, Date.now(), seats, app.L.pick(lang), resId);

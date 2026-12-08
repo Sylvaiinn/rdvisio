@@ -116,6 +116,7 @@ test("rappels : délais du service, sinon réglage global", () => {
   const b20 = bookIn(B, 20 * H, "rb20@example.org");        // B = [3] : rien à 20 h
   const b2 = bookIn(B, 2.5 * H, "rb2@example.org");         // B = [3] : rappel
   const a2 = bookIn(A, 1.5 * H, "ra2@example.org");         // global [24, 2] : seul le rappel de 2 h
+  db.prepare("UPDATE bookings SET created_at=?, updated_at=?").run(Date.now() - 48 * H, Date.now() - 48 * H); // toutes réservées il y a 2 jours
   t.app.mail.reminders();
   const to = db.prepare("SELECT to_addr FROM outbox WHERE kind='reminder' ORDER BY to_addr").all().map((r) => r.to_addr);
   assert.deepEqual(to, ["ra20@example.org", "ra2@example.org", "rb2@example.org"].sort());

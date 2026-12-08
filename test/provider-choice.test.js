@@ -20,6 +20,13 @@ async function pub(slug, start, extra = {}) {
   return t.api("POST", "/api/public/bookings", { slug, start, name: "Client Test", email: email(), ticket: cfg.ticket, ...extra });
 }
 const startAt = (hh) => { const [h, m] = hh.split(":").map(Number); return U.zonedToUtc(+monday.slice(0, 4), +monday.slice(5, 7), +monday.slice(8), h, m, "Europe/Paris"); };
+/** Remplit un jour (les deux agendas) : la liste d'attente n'est proposée que pour un jour complet. */
+function fillDay(date) {
+  const out = [];
+  for (const rid of [alice.id, bob.id]) for (const s of t.app.slots.getSlots(svc, date, 1, { ignoreNotice: true, onlyResource: rid })) out.push({ rid, start: s.start, b: t.app.bookings.create(ctx, { serviceId: svc.id, start: s.start, name: "Rempli", email: email(), provider: rid }, { notify: false }).booking });
+  return out;
+}
+const unfill = () => db().prepare("UPDATE bookings SET status='cancelled' WHERE name='Rempli'").run();
 const outbox = (kind) => db().prepare("SELECT * FROM outbox WHERE kind=? ORDER BY id").all(kind);
 
 const crc = (b) => { let c, x = ~0; for (const v of b) { c = (x ^ v) & 0xff; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; x = (x >>> 8) ^ c; } return ~x >>> 0; };
@@ -202,6 +209,7 @@ test("liste d'attente : inscription mémorise l'agenda ; seuls les inscrits corr
   const cfg = () => t.api("GET", "/api/public/config").then((x) => x.json.ticket);
   const join = async (body) => t.api("POST", "/api/public/waitlist", { slug: svc.slug, date: monday, name: "Inscrit Test", ticket: await cfg(), ...body });
   const ea = email(), eb = email(), en = email();
+  const filled = fillDay(monday);
   assert.equal((await join({ email: ea, resource: alice.id })).status, 201);
   assert.equal((await join({ email: eb, resource: bob.id })).status, 201);
   assert.equal((await join({ email: en })).status, 201);
@@ -213,7 +221,7 @@ test("liste d'attente : inscription mémorise l'agenda ; seuls les inscrits corr
   assert.match(outbox("waitlist").find((m) => m.to_addr === ea).body, /Prestataire : Alice Martin/);
   assert.doesNotMatch(outbox("waitlist").find((m) => m.to_addr === en).body, /Prestataire/);
   // libération d'une place chez Alice : Alice-inscrit et sans-préférence prévenus, pas l'inscrit de Bob
-  const bk = t.app.bookings.create(ctx, { serviceId: svc.id, start: startAt("11:00"), name: "Libère", email: email(), provider: alice.id }, { notify: false }).booking;
+  const bk = filled.find((x) => x.rid === alice.id && x.start === startAt("11:00")).b;
   const before = outbox("waitlist").length;
   t.app.bookings.cancel(ctx, bk.id, "", { notify: false });
   const sent = outbox("waitlist").slice(before);
@@ -225,6 +233,7 @@ test("liste d'attente : inscription mémorise l'agenda ; seuls les inscrits corr
   const w = db().prepare("SELECT id FROM waitlist WHERE email=?").get(ea);
   const page = await t.api("GET", `/api/public/waitlist/${t.app.waitlist.token(w.id)}`);
   assert.equal(page.json.entry.provider.name, "Alice Martin");
+  unfill();
 });
 
 test("liste d'attente mode « premier inscrit » : la retenue réserve sur l'agenda choisi", async () => {
@@ -233,6 +242,7 @@ test("liste d'attente mode « premier inscrit » : la retenue réserve sur l'age
   const date = nextWeekday(1, 5);
   const start = U.zonedToUtc(+date.slice(0, 4), +date.slice(5, 7), +date.slice(8), 14, 0, "Europe/Paris");
   const eb = email(), ea = email();
+  fillDay(date);
   const tk = (await t.api("GET", "/api/public/config")).json.ticket;
   assert.equal((await t.api("POST", "/api/public/waitlist", { slug: svc.slug, date, name: "Pour Bob", email: eb, resource: bob.id, ticket: tk })).status, 201);
   const tk2 = (await t.api("GET", "/api/public/config")).json.ticket;
@@ -247,6 +257,7 @@ test("liste d'attente mode « premier inscrit » : la retenue réserve sur l'age
   // et le lien de l'offre ramène sur le bon prestataire
   const mail = outbox("waitlist").filter((m) => m.to_addr === ea).pop();
   assert.match(mail.body, new RegExp(`resource=${alice.id}`));
+  unfill();
   await t.api("PUT", "/api/admin/settings", { waitlist_mode: "all" }, S);
 });
 

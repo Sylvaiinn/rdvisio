@@ -38,7 +38,8 @@ function make(app) {
   const webhookEnabled = () => enabled() && !!secret();
   function generateSecret() { const s = "whsec_" + U.rand(32); settings.put(SECRET_KEY, U.encrypt(cfg.secret, s)); seen.clear(); return s; }
   function revokeSecret() { settings.del(SECRET_KEY); seen.clear(); }
-  const hasSecret = () => !!settings.raw(SECRET_KEY);
+  const hasSecret = () => !!secret(); // secret illisible = non configuré (à régénérer)
+  const secretUnreadable = () => !!settings.raw(SECRET_KEY) && !secret();
 
   /** Signature attendue : HMAC-SHA256 hex de « <timestamp>.<corps brut> » (le timestamp est donc signé avec le corps). */
   const sign = (sec, ts, body) => crypto.createHmac("sha256", sec).update(`${ts}.`).update(body).digest("hex");
@@ -123,6 +124,6 @@ function make(app) {
     }, { bodyLimit: 8192 });
   }
 
-  return { enabled, payable, expiryFrom, validUrl, amountOf, generateSecret, revokeSecret, hasSecret, webhookEnabled, sign, verify, markPaid, sweep, clientView, register };
+  return { enabled, payable, expiryFrom, validUrl, amountOf, generateSecret, revokeSecret, hasSecret, secretUnreadable, webhookEnabled, sign, verify, markPaid, sweep, clientView, register };
 }
 module.exports = { make, HTTPS_URL };

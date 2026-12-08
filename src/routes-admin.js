@@ -81,7 +81,9 @@ function register(app, router) {
   router.post("/api/admin/me/totp/enable", (c) => {
     A(c, null); if (!c.user) throw new U.HttpError(403, "Réservé à la session web.");
     if (!c.user.totp_secret) throw new U.HttpError(400, "Lancez d'abord l'activation.");
-    if (!U.totpVerify(U.decrypt(cfg.secret, c.user.totp_secret), (c.body || {}).code)) throw new U.HttpError(400, "Code incorrect.");
+    const tsec = U.tryDecrypt(cfg.secret, c.user.totp_secret);
+    if (tsec === null) throw new U.HttpError(400, "Secret illisible, relancez l'activation de la double authentification.");
+    if (!U.totpVerify(tsec, (c.body || {}).code)) throw new U.HttpError(400, "Code incorrect.");
     const codes = auth.newRecoveryCodes(c.user.id);
     db.prepare("UPDATE users SET totp_enabled=1 WHERE id=?").run(c.user.id);
     audit.log(auth.actor(c), "user.totp_enabled", { type: "user", id: c.user.id });
@@ -117,7 +119,7 @@ function register(app, router) {
       outbox_pending: app.mail.pending(), tz,
     });
   });
-  router.get("/api/admin/stats", (c) => { A(c, "bookings:read"); c.json(200, bookings.stats(+c.query.from || Date.now() - 30 * 864e5, +c.query.to || Date.now())); });
+  router.get("/api/admin/stats", (c) => { A(c, "bookings:read"); c.json(200, bookings.stats(+c.query.from || Date.now() - 30 * 864e5, +c.query.to || Date.now(), auth.allowedServices(c))); });
 
   /* ---------- rendez-vous ---------- */
   router.get("/api/admin/bookings", (c) => { A(c, "bookings:read"); c.json(200, { items: bookings.list(c.query, auth.allowedServices(c)) }); });
@@ -399,6 +401,7 @@ function register(app, router) {
     const s = Math.floor(+b.start), e = Math.floor(+b.end);
     if (!Number.isFinite(s) || !Number.isFinite(e) || e <= s) throw new U.HttpError(400, "Période invalide.");
     const rid = b.resource_id ? +b.resource_id : null;
+    if (rid !== null && (!Number.isInteger(rid) || !db.prepare("SELECT 1 FROM resources WHERE id=?").get(rid))) throw new U.HttpError(400, "Agenda introuvable.");
     const r = db.prepare("INSERT INTO exceptions(resource_id,start_ts,end_ts,reason) VALUES(?,?,?,?)").run(rid, s, e, U.clean(b.reason || "", 200));
     const conflicts = app.closures.conflictsForRange(s, e, rid);
     const notified = b.notify === true ? notifyClosure(conflicts, U.clean(b.reason || "", 200)) : 0;
@@ -446,7 +449,7 @@ function register(app, router) {
   });
 
   /* ---------- réglages et modèles ---------- */
-  const envInfo = () => ({ public_url: cfg.publicUrl, smtp: (app.mail.smtpConfig() || {}).source || null, sso: app.sso.publicProviders().map((p) => p.id), mcp: cfg.mcp, webhooks: cfg.webhooks, siem: !!cfg.siem, audit_stdout: cfg.auditStdout, backup_auto: cfg.backupAuto, backup_encrypted: !!cfg.backupKey, retention: { audit_days: cfg.auditRetentionDays, ip_days: cfg.ipRetentionDays } });
+  const envInfo = () => ({ public_url: cfg.publicUrl, smtp: (app.mail.smtpConfig() || {}).source || null, sso: app.sso.publicProviders().map((p) => p.id), mcp: cfg.mcp, webhooks: cfg.webhooks, unreadable_secrets: (() => { try { return app.secrets.unreadable(); } catch { return ["configuration"]; } })(), siem: !!cfg.siem, audit_stdout: cfg.auditStdout, backup_auto: cfg.backupAuto, backup_encrypted: !!cfg.backupKey, retention: { audit_days: cfg.auditRetentionDays, ip_days: cfg.ipRetentionDays } });
   router.get("/api/admin/settings", (c) => {
     A(c, "config:read");
     const s = settings.all(); const feed = s.ical_token ? `${cfg.publicUrl}/ical/${s.ical_token}.ics` : null; delete s.ical_token;
@@ -646,7 +649,8 @@ function register(app, router) {
     c.json(200, await app.sso.test(c.params.id));
   });
   /* ---------- configuration SMTP (mot de passe chiffré, jamais renvoyé) ---------- */
-  const smtpView = () => { const c = app.mail.smtpConfig(); return c ? { source: c.source, host: c.host, port: c.port, secure: c.secure, user: c.user, from: c.from || "", has_password: !!c.pass } : { source: null }; };
+  const SECRET_LOST = "Secret illisible, ressaisissez-le.";
+  const smtpView = () => { const bad = app.mail.smtpUnreadable(); if (bad) return { source: "ui", ...bad, has_password: false, secret_unreadable: true, message: SECRET_LOST }; const c = app.mail.smtpConfig(); return c ? { source: c.source, host: c.host, port: c.port, secure: c.secure, user: c.user, from: c.from || "", has_password: !!c.pass } : { source: null }; };
   const sessionOnly = (c) => { if (c.token) throw new U.HttpError(403, "Réservé à la session web."); };
   router.get("/api/admin/smtp", (c) => { A(c, "config:write"); sessionOnly(c); c.json(200, smtpView()); });
   router.put("/api/admin/smtp", (c) => {
@@ -655,7 +659,7 @@ function register(app, router) {
     if (!/^[a-z0-9.-]+$/.test(host)) throw new U.HttpError(400, "Serveur invalide.");
     if (!["tls", "starttls", "none"].includes(b.secure)) throw new U.HttpError(400, "Sécurité invalide.");
     const prev = settings.raw("smtp");
-    let pass_enc = prev ? prev.pass_enc : null;
+    let pass_enc = prev && prev.pass_enc && U.tryDecrypt(cfg.secret, prev.pass_enc) !== null ? prev.pass_enc : null; // un mot de passe illisible n'est jamais conservé
     if (b.password) pass_enc = U.encrypt(cfg.secret, String(b.password).slice(0, 300));
     if (user && !pass_enc) throw new U.HttpError(400, "Mot de passe requis avec un identifiant.");
     if (from && !/^[^<>\r\n]*<[^<>\s]+@[^<>\s]+>$|^[^<>\s@]+@[^<>\s@]+$/.test(from)) throw new U.HttpError(400, "Expéditeur invalide.");

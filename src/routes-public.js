@@ -38,7 +38,17 @@ function register(app, router) {
     usedNonces.set(t.nonce, Date.now());
   }
 
-  router.get("/healthz", (c) => { db.prepare("SELECT 1").get(); c.json(200, { ok: true }); });
+  let lastHealth = "";
+  const healthLog = (o) => { const k = JSON.stringify(o); if (k !== lastHealth) { lastHealth = k; process.stderr.write(JSON.stringify({ type: "health", ...o }) + "\n"); } }; // une ligne par changement, pas à chaque sonde
+  router.get("/healthz", (c) => {
+    db.prepare("SELECT 1").get();
+    let bad;
+    try { bad = app.secrets.unreadable(); } catch (e) { healthLog({ error: "configuration illisible : " + String(e.message).slice(0, 200) }); return c.json(503, { ok: false, error: "config_unreadable" }); }
+    // détail (noms seulement) dans le journal ; la réponse publique reste sobre
+    if (bad.length) { healthLog({ error: "secrets illisibles (secret applicatif différent ?)", fields: bad }); return c.json(503, { ok: false, error: "secrets_unreadable" }); }
+    lastHealth = "";
+    c.json(200, { ok: true });
+  });
   router.get("/robots.txt", (c) => c.text(200, "User-agent: *\nDisallow: /admin\nDisallow: /booking/\nDisallow: /api/\nDisallow: /ical/\n"));
   for (const p of ["/book", "/book/:slug"]) router.get(p, (c) => c.file(path.join(pub, "book.html")));
   router.get("/booking/:token", (c) => c.file(path.join(pub, "manage.html")));
@@ -52,7 +62,7 @@ function register(app, router) {
   /** Dictionnaire de la langue demandée (?lang=, sinon Accept-Language, sinon langue de l'établissement), repli fr déjà appliqué. */
   router.get("/api/i18n", (c) => {
     const lang = I.normalize(c.query.lang) || I.negotiate(c.headers["accept-language"], settings.get("locale"));
-    c.json(200, { lang, default: app.L.defLang(), langs: I.langs(), intl: I.intl(lang), messages: I.bundle(lang) });
+    c.jsonEtag(200, { lang, default: app.L.defLang(), langs: I.langs(), intl: I.intl(lang), messages: I.bundle(lang) });
   });
   router.get("/api/public/config", (c) => {
     const s = settings.all();

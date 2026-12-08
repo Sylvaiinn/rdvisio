@@ -59,19 +59,24 @@ const renderSubject = (tpl, vals) => renderPlain(tpl, vals).replace(/[\r\n\u2028
 
 /* ---------- mise en page HTML ---------- */
 const hex = (c) => (/^#[0-9a-fA-F]{6}$/.test(c) ? c : "#5b4cf5");
-function contrast(c) {
-  const n = parseInt(hex(c).slice(1), 16), [r, g, b] = [n >> 16, (n >> 8) & 255, n & 255].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.4 ? "#111827" : "#ffffff";
+const lumOf = (rgb) => { const [r, g, b] = rgb.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+const rgbOf = (c) => { const n = parseInt(hex(c).slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
+function contrast(c) { return lumOf(rgbOf(c)) > 0.4 ? "#111827" : "#ffffff"; }
+/** Couleur de marque assombrie jusqu'à 4,5:1 au moins sur fond blanc : pour le TEXTE (liens, boutons secondaires) ; la couleur d'origine reste pour les aplats. */
+function ink(c) {
+  let rgb = rgbOf(c);
+  for (let i = 0; i < 40 && 1.05 / (lumOf(rgb) + 0.05) < 4.5; i++) rgb = rgb.map((v) => Math.floor(v * 0.92));
+  return "#" + rgb.map((v) => v.toString(16).padStart(2, "0")).join("");
 }
 const FONT = "-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
 const SERIF = "Georgia,'Times New Roman',serif";
 const safeUrl = (u) => (/^https?:\/\/[^\s"'<>]+$/i.test(u || "") ? u : "");
 
 function button(label, url, accent, style) {
-  const fg = contrast(accent), href = U.esc(url), txt = U.esc(label);
-  if (style === "link") return `<a href="${href}" style="color:${accent};font:600 14px ${FONT};text-decoration:underline;margin-right:18px;">${txt}</a>`;
+  const fg = contrast(accent), href = U.esc(url), txt = U.esc(label), tc = ink(accent);
+  if (style === "link") return `<a class="lk" href="${href}" style="color:${tc};font:600 14px ${FONT};text-decoration:underline;margin-right:18px;">${txt}</a>`;
   const filled = style === "primary";
-  return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="display:inline-block;margin:0 8px 8px 0;"><tr><td bgcolor="${filled ? accent : "#ffffff"}" class="${filled ? "btn" : "btn2"}" style="border-radius:6px;border:1px solid ${accent};"><a href="${href}" style="display:inline-block;padding:11px 20px;font:600 14px ${FONT};color:${filled ? fg : accent};text-decoration:none;border-radius:6px;">${txt}</a></td></tr></table>`;
+  return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="display:inline-block;margin:0 8px 8px 0;"><tr><td bgcolor="${filled ? accent : "#ffffff"}" class="${filled ? "btn" : "btn2"}" style="border-radius:6px;border:1px solid ${filled ? accent : tc};"><a href="${href}" style="display:inline-block;padding:11px 20px;font:600 14px ${FONT};color:${filled ? fg : tc};text-decoration:none;border-radius:6px;">${txt}</a></td></tr></table>`;
 }
 
 /**
@@ -81,33 +86,33 @@ function button(label, url, accent, style) {
 function renderHtml(o) {
   const layout = LAYOUTS.includes(o.layout) ? o.layout : "sobre";
   const accent = hex(o.color), fg = contrast(accent), brand = U.esc(o.brand || "");
-  const logo = safeUrl(o.logoUrl) ? `<img src="${U.esc(safeUrl(o.logoUrl))}" alt="${brand}" height="40" style="display:inline-block;max-height:40px;width:auto;border:0;vertical-align:middle;margin-right:10px;">` : "";
+  const logo = safeUrl(o.logoUrl) ? `<img src="${U.esc(safeUrl(o.logoUrl))}" alt="" height="40" style="display:inline-block;max-height:40px;width:auto;border:0;vertical-align:middle;margin-right:10px;">` : "";
   const text = "color:#1f2937;";
   const blocks = o.blocks.map((b) => {
     if (b.details) {
-      const rows = b.details.map(([l, v], i) => `<tr><td class="mu ln" style="padding:8px 12px 8px 0;font:13px ${FONT};color:#6b7280;border-top:${i ? "1px solid #e5e7eb" : "0"};white-space:nowrap;vertical-align:top;">${U.esc(l)}</td><td class="tx ln" style="padding:8px 0;font:600 15px ${FONT};${text}border-top:${i ? "1px solid #e5e7eb" : "0"};">${U.esc(v)}</td></tr>`).join("");
+      const rows = b.details.map(([l, v], i) => `<tr><td class="mu ln" style="padding:8px 12px 8px 0;font:13px ${FONT};color:#5b6472;border-top:${i ? "1px solid #e5e7eb" : "0"};white-space:nowrap;vertical-align:top;">${U.esc(l)}</td><td class="tx ln" style="padding:8px 0;font:600 15px ${FONT};${text}border-top:${i ? "1px solid #e5e7eb" : "0"};">${U.esc(v)}</td></tr>`).join("");
       const box = layout === "minimal" ? "" : `background:#f9fafb;border-radius:8px;padding:6px 16px;`;
       return `<table role="presentation" class="det" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:6px 0 18px;"><tr><td style="${box}"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${rows}</table></td></tr></table>`;
     }
     return `<p class="tx" style="margin:0 0 16px;font:16px/1.55 ${FONT};${text}">${b.html}</p>`;
   }).join("");
   const acts = o.actions.length ? `<div style="margin:8px 0 6px;">${o.actions.map((a, i) => button(a.label, a.url, accent, layout === "minimal" ? "link" : a.primary || (layout === "moderne" && i === 0) ? "primary" : "secondary")).join("")}</div>` : "";
-  const foot = `<p class="mu" style="margin:0;font:12px/1.5 ${FONT};color:#6b7280;">${brand}${o.footer ? "<br>" + U.esc(o.footer).replace(/\n/g, "<br>") : ""}</p>`;
+  const foot = `<p class="mu" style="margin:0;font:12px/1.5 ${FONT};color:#5b6472;">${brand}${o.footer ? "<br>" + U.esc(o.footer).replace(/\n/g, "<br>") : ""}</p>`;
   let head, wrapStyle, bodyPad = "28px 32px";
   if (layout === "moderne") {
-    head = `<tr><td bgcolor="${accent}" style="background:${accent};padding:22px 32px;border-radius:12px 12px 0 0;">${logo}<span style="font:700 20px ${FONT};color:${fg};vertical-align:middle;">${brand}</span></td></tr>`;
+    head = `<tr><td bgcolor="${accent}" style="background:${accent};padding:22px 32px;border-radius:12px 12px 0 0;">${logo}<h1 style="display:inline;margin:0;font:700 20px ${FONT};color:${fg};vertical-align:middle;">${brand}</h1></td></tr>`;
     wrapStyle = "border-radius:12px;box-shadow:0 1px 3px rgba(0,0,0,.12);";
   } else if (layout === "minimal") {
-    head = `<tr><td style="padding:28px 32px 0;">${logo}<span style="font:600 14px ${FONT};letter-spacing:.04em;text-transform:uppercase;color:${accent};vertical-align:middle;">${brand}</span></td></tr>`;
+    head = `<tr><td style="padding:28px 32px 0;">${logo}<h1 style="display:inline;margin:0;font:600 14px ${FONT};letter-spacing:.04em;text-transform:uppercase;color:${ink(accent)};vertical-align:middle;">${brand}</h1></td></tr>`;
     wrapStyle = "border:0;"; bodyPad = "18px 32px 28px";
   } else {
-    head = `<tr><td class="ln" style="padding:24px 32px 18px;border-top:4px solid ${accent};border-bottom:1px solid #e5e7eb;">${logo}<span style="font:700 22px ${SERIF};color:#111827;vertical-align:middle;" class="tx">${brand}</span></td></tr>`;
+    head = `<tr><td class="ln" style="padding:24px 32px 18px;border-top:4px solid ${accent};border-bottom:1px solid #e5e7eb;">${logo}<h1 class="tx" style="display:inline;margin:0;font:700 22px ${SERIF};color:#111827;vertical-align:middle;">${brand}</h1></td></tr>`;
     wrapStyle = "border:1px solid #e5e7eb;border-radius:4px;";
   }
   const outerBg = layout === "minimal" ? "#ffffff" : "#f3f4f6";
   return `<!doctype html>
 <html lang="${U.esc(o.lang || "fr")}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark"><title>${U.esc(o.subject)}</title>
-<style>@media (prefers-color-scheme: dark){.bg{background:#0f172a!important}.card{background:#1e293b!important;border-color:#334155!important}.tx{color:#e5e7eb!important}.mu{color:#9ca3af!important}.ln{border-color:#334155!important}.det td{background:#0f172a!important}.btn2{background:#1e293b!important}}@media (max-width:620px){.w{width:100%!important}.pad{padding:20px!important}}</style></head>
+<style>@media (prefers-color-scheme: dark){.bg{background:#0f172a!important}.card{background:#1e293b!important;border-color:#334155!important}.tx{color:#e5e7eb!important}.mu{color:#9ca3af!important}.ln{border-color:#334155!important}.det td{background:#0f172a!important}.btn2{background:#1e293b!important}.btn2 a,.lk{color:#e0e7ff!important}}@media (max-width:620px){.w{width:100%!important}.pad{padding:20px!important}}</style></head>
 <body class="bg" style="margin:0;padding:0;background:${outerBg};"><table role="presentation" class="bg" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${outerBg}" style="background:${outerBg};"><tr><td align="center" style="padding:24px 12px;">
 <table role="presentation" class="w card" width="600" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff" style="width:600px;max-width:600px;background:#ffffff;${wrapStyle}">${head}
 <tr><td class="pad" style="padding:${bodyPad};">${blocks}${acts}</td></tr>
@@ -142,4 +147,4 @@ function render(tpl, vals, o) {
   return { subject, text, html };
 }
 
-module.exports = { TYPES, LAYOUTS, TOKENS, parse, validateField, normalizeField, render, renderSubject, renderPlain, renderHtml, contrast, safeUrl, LIMITS };
+module.exports = { TYPES, LAYOUTS, TOKENS, parse, validateField, normalizeField, render, renderSubject, renderPlain, renderHtml, contrast, ink, safeUrl, LIMITS };

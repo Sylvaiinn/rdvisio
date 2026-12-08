@@ -33,7 +33,14 @@ function make(app) {
   }
   const impl = {
     list_services: (a, c) => db.prepare("SELECT id,slug,name,description,duration_min,price_cents,currency,location,visio_mode,capacity,max_seats,require_all_resources,client_choice,deposit_cents,(payment_url<>'') AS has_payment_link,active FROM services ORDER BY position,id").all().filter((s) => !c.token.serviceIds || c.token.serviceIds.includes(s.id)),
-    list_resources: () => db.prepare("SELECT id,name,kind,active FROM resources ORDER BY position,id").all(),
+    list_resources: (a, c) => {
+      const all = db.prepare("SELECT id,name,kind,active FROM resources ORDER BY position,id").all();
+      if (!c.token.serviceIds) return all;
+      // jeton limité à des services : seulement les agendas qui servent ces services
+      const ids = new Set();
+      for (const sid of c.token.serviceIds) { const sv = db.prepare("SELECT * FROM services WHERE id=?").get(sid); if (sv) for (const r of slots.resourcesFor(sv)) ids.add(r.id); }
+      return all.filter((r) => ids.has(r.id));
+    },
     find_slots: (a, c) => {
       guardService(c.token, a.serviceId);
       const s = db.prepare("SELECT * FROM services WHERE id=? AND active=1").get(+a.serviceId); if (!s) throw new U.HttpError(404, "Service introuvable.");
@@ -42,7 +49,7 @@ function make(app) {
     },
     list_bookings: (a, c) => bookings.list({ ...a, limit: Math.min(+a.limit || 50, 200) }, c.token.serviceIds),
     get_booking: (a, c) => getBooking(c.token, a.id),
-    stats: (a) => bookings.stats(+a.from || Date.now() - 30 * 864e5, +a.to || Date.now()),
+    stats: (a, c) => bookings.stats(+a.from || Date.now() - 30 * 864e5, +a.to || Date.now(), c.token.serviceIds),
     create_booking: (a, c, ctx) => {
       guardService(c.token, a.serviceId);
       return bookings.create(ctx, { ...a, provider: a.resource }, { source: "mcp", force: !!a.force, notify: a.notify === true }).booking;
@@ -55,6 +62,7 @@ function make(app) {
       const s = Math.floor(+a.start), e = Math.floor(+a.end);
       if (!Number.isFinite(s) || !Number.isFinite(e) || e <= s) throw new U.HttpError(400, "Période invalide.");
       const rid = a.resourceId ? +a.resourceId : null;
+      if (rid !== null && (!Number.isInteger(rid) || !db.prepare("SELECT 1 FROM resources WHERE id=?").get(rid))) throw new U.HttpError(400, "Agenda introuvable.");
       const r = db.prepare("INSERT INTO exceptions(resource_id,start_ts,end_ts,reason) VALUES(?,?,?,?)").run(rid, s, e, U.clean(a.reason || "", 200));
       audit.log(ctx, "exception.created", { type: "exception", id: num(r.lastInsertRowid) }, { start: s, end: e, via: "mcp" });
       return { id: num(r.lastInsertRowid), conflicting_bookings: bookings.list({ from: s - 864e5, to: e, status: "confirmed" }).filter((b) => b.start < e && b.end > s && (!rid || b.resource_id === rid || (b.resource_ids || []).includes(rid))).map((b) => ({ id: b.id, ref: b.ref, start: b.start, name: b.name })) };
@@ -69,7 +77,7 @@ function make(app) {
     if (id === undefined) return null; // notification
     switch (method) {
       case "initialize":
-        return ok(id, { protocolVersion: (params && params.protocolVersion) || "2025-03-26", capabilities: { tools: { listChanged: false } }, serverInfo: { name: "rdvisio", version: "1.1.1" }, instructions: "Gestion d'un agenda de rendez-vous. Les dates sont en millisecondes Unix UTC ; `find_slots` renvoie aussi un champ iso. N'envoyez jamais un message à un client (notify=true) sans confirmation explicite de l'utilisateur." });
+        return ok(id, { protocolVersion: (params && params.protocolVersion) || "2025-03-26", capabilities: { tools: { listChanged: false } }, serverInfo: { name: "rdvisio", version: require("../package.json").version }, instructions: "Gestion d'un agenda de rendez-vous. Les dates sont en millisecondes Unix UTC ; `find_slots` renvoie aussi un champ iso. N'envoyez jamais un message à un client (notify=true) sans confirmation explicite de l'utilisateur." });
       case "ping": return ok(id, {});
       case "tools/list": return ok(id, { tools: TOOLS.filter((t) => auth.can(c, t.scope === "read" ? "bookings:read" : "bookings:write")).map((t) => ({ name: t.name, description: t.description, inputSchema: t.input, annotations: { readOnlyHint: !!t.ro, destructiveHint: !!t.destructive, idempotentHint: !!t.ro, openWorldHint: false } })) });
       case "tools/call": {

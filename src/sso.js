@@ -23,11 +23,13 @@ function make(app) {
   /* ---------- configuration ---------- */
   const stored = () => settings.raw("sso") || {};
   function resolve() {
-    const s = stored(), out = { allow_unverified_email: !!s.allow_unverified_email, require_provider_mfa: !!s.require_provider_mfa, providers: {}, sources: {} };
+    const s = stored(), out = { allow_unverified_email: !!s.allow_unverified_email, require_provider_mfa: !!s.require_provider_mfa, providers: {}, sources: {}, unreadable: [] };
     const o = s.oidc;
     if (o) {
       out.sources.oidc = "ui";
-      if (o.enabled) out.providers.oidc = { id: "oidc", label: o.label || "Connexion SSO", issuer: o.issuer, clientId: o.client_id, clientSecret: o.secret_enc ? U.decrypt(cfg.secret, o.secret_enc) : "", scopes: o.scopes || "openid email profile", groupsClaim: o.groups_claim || "groups", adminGroup: o.admin_group || "", staffGroup: o.staff_group || "", defaultRole: o.default_role || "none" };
+      const cs = o.secret_enc ? U.tryDecrypt(cfg.secret, o.secret_enc) : "";
+      if (cs === null) out.unreadable.push("oidc");
+      else if (o.enabled) out.providers.oidc = { id: "oidc", label: o.label || "Connexion SSO", issuer: o.issuer, clientId: o.client_id, clientSecret: cs, scopes: o.scopes || "openid email profile", groupsClaim: o.groups_claim || "groups", adminGroup: o.admin_group || "", staffGroup: o.staff_group || "", defaultRole: o.default_role || "none" };
     } else if (cfg.oidc) {
       out.sources.oidc = "env";
       out.providers.oidc = { id: "oidc", ...cfg.oidc };
@@ -35,7 +37,9 @@ function make(app) {
     const g = s.google;
     if (g) {
       out.sources.google = "ui";
-      if (g.enabled) out.providers.google = { id: "google", label: "Google", issuer: GOOGLE_ISSUER, clientId: g.client_id, clientSecret: g.secret_enc ? U.decrypt(cfg.secret, g.secret_enc) : "", scopes: "openid email profile", domains: g.domains || [], defaultRole: g.default_role || "none" };
+      const gs = g.secret_enc ? U.tryDecrypt(cfg.secret, g.secret_enc) : "";
+      if (gs === null) out.unreadable.push("google");
+      else if (g.enabled) out.providers.google = { id: "google", label: "Google", issuer: GOOGLE_ISSUER, clientId: g.client_id, clientSecret: gs, scopes: "openid email profile", domains: g.domains || [], defaultRole: g.default_role || "none" };
     }
     return out;
   }
@@ -50,8 +54,8 @@ function make(app) {
     return {
       allow_unverified_email: r.allow_unverified_email, require_provider_mfa: r.require_provider_mfa,
       redirect_uris: { oidc: cfg.publicUrl + PATHS.oidc.callback, google: cfg.publicUrl + PATHS.google.callback },
-      oidc: { source: r.sources.oidc || null, enabled: !!(o && o.enabled), label: (o && o.label) || "", issuer: (o && o.issuer) || "", client_id: (o && o.client_id) || "", has_secret: !!(o && o.secret_enc), scopes: (o && o.scopes) || "openid email profile", groups_claim: (o && o.groups_claim) || "groups", admin_group: (o && o.admin_group) || "", staff_group: (o && o.staff_group) || "", default_role: (o && o.default_role) || "none" },
-      google: { source: r.sources.google || null, enabled: !!(g && g.enabled), client_id: (g && g.client_id) || "", has_secret: !!(g && g.secret_enc), domains: (g && g.domains) || [], default_role: (g && g.default_role) || "none" },
+      oidc: { source: r.sources.oidc || null, enabled: !!(o && o.enabled), label: (o && o.label) || "", issuer: (o && o.issuer) || "", client_id: (o && o.client_id) || "", has_secret: !!(o && o.secret_enc) && !r.unreadable.includes("oidc"), ...(r.unreadable.includes("oidc") ? { secret_unreadable: true, message: "Secret illisible, ressaisissez-le." } : {}), scopes: (o && o.scopes) || "openid email profile", groups_claim: (o && o.groups_claim) || "groups", admin_group: (o && o.admin_group) || "", staff_group: (o && o.staff_group) || "", default_role: (o && o.default_role) || "none" },
+      google: { source: r.sources.google || null, enabled: !!(g && g.enabled), client_id: (g && g.client_id) || "", has_secret: !!(g && g.secret_enc) && !r.unreadable.includes("google"), ...(r.unreadable.includes("google") ? { secret_unreadable: true, message: "Secret illisible, ressaisissez-le." } : {}), domains: (g && g.domains) || [], default_role: (g && g.default_role) || "none" },
     };
   }
 
@@ -280,6 +284,6 @@ function make(app) {
     return { ok: checks.every((x) => x.ok), checks, note: "Le secret client ne peut être vérifié que par une vraie connexion : testez-la dans une fenêtre privée." };
   }
 
-  return { publicProviders, view, save, remove, start, callback, link, pendingLink, test, resolve, PATHS };
+  return { unreadable: () => resolve().unreadable, publicProviders, view, save, remove, start, callback, link, pendingLink, test, resolve, PATHS };
 }
 module.exports = { make, PATHS };

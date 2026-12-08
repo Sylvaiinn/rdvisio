@@ -103,11 +103,13 @@ test("gestion par le client : lecture, déplacement, annulation", async () => {
 
 test("liste d'attente et courriels en file", async () => {
   const sl = (await t.api("GET", `/api/public/services/${service.slug}/slots?from=${monday}&days=1`)).json.slots;
+  // la liste d'attente n'est proposée que pour un jour complet : on remplit d'abord toute la journée
+  const fill = [];
+  for (let free = sl; free.length; free = t.app.slots.getSlots(service, monday, 1, {})) fill.push(t.app.bookings.create({ actorType: "system" }, { serviceId: service.id, start: free[0].start, name: "Dan", email: fill.length ? `dan${fill.length}@example.org` : "dan@example.org" }, { notify: false }).booking);
   let r = await post("/api/public/waitlist", { slug: service.slug, date: monday, name: "Carla", email: "carla@example.org", ticket: await ticket() });
   assert.equal(r.status, 201);
-  const booked = await post("/api/admin/bookings", { serviceId: service.id, start: sl[0].start, name: "Dan", email: "dan@example.org" }, S);
-  assert.equal(booked.status, 201);
-  await post(`/api/admin/bookings/${booked.json.booking.id}/cancel`, { reason: "test" }, S);
+  await post(`/api/admin/bookings/${fill[0].id}/cancel`, { reason: "test" }, S);
+  for (const b of fill.slice(1)) t.app.bookings.cancel({ actorType: "system" }, b.id, "", { notify: false });
   const mails = t.app.db.prepare("SELECT to_addr,kind FROM outbox").all();
   assert.ok(mails.some((m) => m.to_addr === "carla@example.org" && m.kind === "waitlist"));
   assert.ok(mails.some((m) => m.to_addr === "alice0@example.org" && m.kind === "confirmation"));
