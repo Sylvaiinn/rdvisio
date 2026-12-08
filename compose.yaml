@@ -4,7 +4,7 @@ services:
     container_name: rdv-app
     build: .
     # RDV_IMAGE est réécrit dans .env par le service de mise à jour de l'hôte (scripts/updater) ; sans lui, l'image locale.
-    image: ${RDV_IMAGE:-rdv:1.7.0}
+    image: ${RDV_IMAGE:-rdv:1.8.0}
     restart: unless-stopped
     env_file: .env
     ports:

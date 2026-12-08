@@ -93,7 +93,7 @@ Tout se règle par variables d'environnement (`.env`) ; voir `.env.example`. Les
 | `PUBLIC_URL` | adresse publique exacte ; détermine cookies, liens d'e-mail et URL de retour SSO |
 | `TRUST_PROXY` | nombre de relais devant l'appli (reverse proxy seul : 1 ; CDN puis reverse proxy : 2) (sinon toutes les IP vues sont celles du proxy et les limites s'appliquent à tout le monde) |
 | `SMTP_URL`, `SMTP_FROM` | envoi d'e-mails (alternative à la page **Courriels** de l'interface, qui prend le pas si elle est renseignée) ; sans SMTP les messages restent en file avec le statut `skipped` et repartent une fois le serveur configuré |
-| `BACKUP_KEY` | phrase de chiffrement des sauvegardes, qui incluent alors le secret applicatif : **la clé à conserver HORS de la machine** |
+| `BACKUP_KEY` | phrase de chiffrement des sauvegardes, qui incluent alors le secret applicatif : **la clé à conserver HORS de la machine, choisissez une phrase longue : elle protège aussi le secret applicatif** |
 | `OIDC_*` | amorçage facultatif du SSO ; la configuration se fait ensuite dans **Accès** (le secret y est chiffré en base) |
 | `MCP_ENABLED`, `WEBHOOKS_ENABLED`, `ALLOW_PRIVATE_WEBHOOKS` | interrupteurs d'intégration |
 | `AUDIT_STDOUT`, `SIEM_URL`, `SIEM_SECRET`, `AUDIT_RETENTION_DAYS`, `IP_RETENTION_DAYS` | journalisation et conservation |
@@ -140,7 +140,7 @@ Webhooks : `booking.created`, `booking.cancelled`, `booking.moved`, `booking.sta
 
 ```bash
 node --version      # 22.13 ou plus (node:sqlite)
-npm test            # 246 tests : moteur de créneaux, fuseaux, auth, TOTP, MCP, webhooks, sauvegarde
+npm test            # 287 tests : moteur de créneaux, fuseaux, auth, TOTP, MCP, webhooks, sauvegarde
 DATA_DIR=./data PORT=3000 node src/server.js
 ```
 
