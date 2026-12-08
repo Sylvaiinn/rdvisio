@@ -211,19 +211,32 @@ function make(app) {
     return getById(id);
   }
 
-  function list(q = {}, allowedServices = null) {
+  /* Filtres communs à list() et count() : statut (liste séparée par des virgules ou « active »), service, agenda, période, recherche (nom, e-mail, référence). */
+  function filters(q, allowedServices) {
     const where = [], p = [];
-    if (q.status) { where.push("b.status=?"); p.push(q.status); }
+    if (q.status) {
+      const st = String(q.status).split(",").map((x) => (x.trim() === "active" ? ["confirmed", "pending_payment"] : x.trim())).flat().filter(Boolean);
+      if (st.length) { where.push(`b.status IN (${st.map(() => "?").join(",")})`); p.push(...st); }
+    }
     if (q.serviceId) { where.push("b.service_id=?"); p.push(+q.serviceId); }
     if (q.resourceId) { where.push("(b.resource_id=? OR EXISTS(SELECT 1 FROM booking_resources br WHERE br.booking_id=b.id AND br.resource_id=?))"); p.push(+q.resourceId, +q.resourceId); }
     if (q.from) { where.push("b.start_ts >= ?"); p.push(+q.from); }
     if (q.to) { where.push("b.start_ts < ?"); p.push(+q.to); }
     if (q.q) { where.push("(b.name LIKE ? ESCAPE '\\' OR b.email LIKE ? ESCAPE '\\' OR b.ref LIKE ? ESCAPE '\\')"); const l = "%" + String(q.q).replace(/[%_\\]/g, "\\$&") + "%"; p.push(l, l, l); }
     if (allowedServices) { where.push(`b.service_id IN (${allowedServices.map(() => "?").join(",") || "NULL"})`); p.push(...allowedServices); }
+    return { sql: where.length ? "WHERE " + where.join(" AND ") : "", p };
+  }
+  function list(q = {}, allowedServices = null) {
+    const { sql, p } = filters(q, allowedServices);
     const limit = Math.min(Math.max(+q.limit || 200, 1), 1000);
     const order = q.order === "desc" ? "DESC" : "ASC";
-    const rows = db.prepare(`SELECT b.* FROM bookings b ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY b.start_ts ${order} LIMIT ? OFFSET ?`).all(...p, limit, Math.max(+q.offset || 0, 0));
+    const rows = db.prepare(`SELECT b.* FROM bookings b ${sql} ORDER BY b.start_ts ${order} LIMIT ? OFFSET ?`).all(...p, limit, Math.max(+q.offset || 0, 0));
     return rows.map((r) => view(r));
+  }
+  /** Nombre total de rendez-vous correspondant aux mêmes filtres que list(), hors limit et offset. */
+  function count(q = {}, allowedServices = null) {
+    const { sql, p } = filters(q, allowedServices);
+    return Number(db.prepare(`SELECT COUNT(*) c FROM bookings b ${sql}`).get(...p).c);
   }
 
   function stats(from, to, allowedServices = null) {
@@ -243,6 +256,6 @@ function make(app) {
     return { total: rows.length, ...by, noshow_rate: held ? +(by.noshow / held).toFixed(3) : 0, weekday, hours, per_service: perService };
   }
 
-  return { setRids, ridsOf, pinnedResource, getService: (id) => getService.get(id), create, cancel, move, setStatus, update, list, view, getById, rawByToken, stats, openCount, visioFor };
+  return { setRids, ridsOf, pinnedResource, getService: (id) => getService.get(id), create, cancel, move, setStatus, update, list, count, view, getById, rawByToken, stats, openCount, visioFor };
 }
 module.exports = { make };

@@ -130,7 +130,7 @@ test("m1/m23 : une modale ouverte se ferme quand l'adresse change", () => {
 test("m13 : « Apparence » partout, plus de « Personnalisation » dans l'administration", () => {
   for (const [n, src] of [["admin.js", admin], ["admin-mail.js", mail], ["admin-sms.js", sms], ["fr.json", fs.readFileSync(path.join(__dirname, "../src/locales/fr.json"), "utf8")]]) assert.doesNotMatch(src, /Personnalisation/, n);
   assert.match(admin, /\["settings", "Apparence", settingsPage/);
-  assert.match(admin, /mount\(el, h\("h1", \{\}, "Apparence"\)/);
+  assert.match(admin, /settingsForm\(el, "Apparence"/);
 });
 
 test("m8/m22 : filtre par défaut « Tous les actifs », colonne Agenda, tri par date", () => {

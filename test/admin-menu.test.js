@@ -13,7 +13,7 @@ const fns = [...pagesSrc.matchAll(/\[\"\w+\", \"[^\"]*\", (\w+),/g)].map((m) => 
 const stubs = [...new Set(fns)].map((f) => `const ${f} = () => {};`).join("\n");
 const { PAGES, MENU } = new Function(`${stubs}\n${pagesSrc}\n${menuSrc}\nreturn { PAGES, MENU };`)();
 
-const OLD = ["dashboard", "agenda", "bookings", "waitlist", "services", "resources", "settings", "email", "mailtpl", "sms", "access", "team", "integrations", "audit", "privacy", "about", "account"];
+const OLD = ["dashboard", "agenda", "bookings", "waitlist", "services", "resources", "payment", "waitcfg", "ops", "settings", "email", "mailtpl", "sms", "access", "team", "integrations", "audit", "privacy", "about", "account"];
 
 test("toutes les anciennes routes existent encore", () => {
   for (const id of OLD) assert.ok(PAGES.some((p) => p[0] === id), id);
