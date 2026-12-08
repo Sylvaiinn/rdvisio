@@ -307,7 +307,7 @@ test("courriels HTML : logo décoratif, titre de niveau 1, texte secondaire fonc
     for (const [, c] of h.matchAll(/<a [^>]*style="[^"]*?[^-]color:(#[0-9a-f]{6})/g)) assert.notEqual(c, "#ffd24d", "pas de texte jaune clair sur fond blanc");
   }
   const lum = (c) => { const n = parseInt(c.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0); };
-  for (const col of ["#ffd24d", "#ffffff", "#5b4cf5", "#00ff00"]) assert.ok(1.05 / (lum(E.ink(col)) + 0.05) >= 4.5, col);
+  for (const col of ["#ffd24d", "#ffffff", "#2f6b4f", "#00ff00"]) assert.ok(1.05 / (lum(E.ink(col)) + 0.05) >= 4.5, col);
 });
 
 /* ---------- compression et cache ---------- */

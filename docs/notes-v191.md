@@ -1,0 +1,11 @@
+# Notes 1.9.1 : charte par défaut
+
+- Décision du propriétaire (option B) : la couleur de marque par défaut est la sauge `#2f6b4f` (`src/settings.js`, `public/app.css`, `src/emailtpl.js`, couleur de repli des courriels) et `public/logo.svg` est le monogramme « R » de `brand/monogram.svg`. `public/favicon.svg` (copie de `brand/favicon.svg`, trait plus épais) sert d'icône d'onglet des quatre pages.
+- Seul le défaut change : `settings.get()` ne renvoie la valeur par défaut que si la clé n'est pas enregistrée. Une instance qui a enregistré `brand_color` ou `logo_url`, ou téléversé un logo, ne change pas (test `test/v191.test.js`). Une instance qui n'avait rien enregistré passe du violet à la sauge.
+- Les couleurs par défaut d'un nouvel agenda ou service passent aussi à la sauge (administration, `src/db.js` pour les bases neuves, `src/routes-admin.js`) ; les lignes existantes gardent leur couleur.
+- La page de réservation n'affiche toujours un logo que s'il est téléversé ou renseigné par URL : sans logo, ni la page publique ni les courriels n'affichent le monogramme (choix conservé pour ne pas apposer le logo de Rdvisio sur la page d'un cabinet).
+- Contraste : blanc sur sauge 6,29:1 (clair et sombre). En sombre, l'anneau de focus de la sauge (2,8:1 sur le fond) est remplacé par l'encre claire par la garde de contraste de `public/common.js`. L'avertissement de l'administration (`contrastInfo`) ne signale pas la sauge.
+- Bordure des champs : `--field-border` existait déjà (`#8a8a85` clair, `#8d8b84` sombre) et s'appliquait aux `input`, `select` et `textarea`. Il restait deux écarts, corrigés : le sélecteur de langue public (`.lang-pick`, 1,19:1) et les cartes de choix du professionnel (`.pcard`) ; la zone de dépôt du logo utilise aussi `--field-border`.
+- Export CSV des clients : le bouton n'est plus affiché au rôle Équipe (la route répond 403 à ce rôle).
+- Courriels, mode sombre : le lien et le bouton secondaire passent de `#e0e7ff` (indigo clair) à `#e5e7eb` (neutre).
+- Captures du site : refaites sur une instance dev (données fictives example.org, couleur non personnalisée). Le logo `brand/monogram-512.png` est téléversé comme logo d'instance pour l'en-tête de la page publique, comme dans les captures précédentes.

@@ -35,7 +35,7 @@ test("jamais d'évaluation : valeurs et texte restent littéraux", () => {
 
 test("échappement HTML des valeurs ET du texte du modèle (pas de HTML libre)", () => {
   const evil = `<script>alert(1)</script>"><img src=x onerror=alert(2)>&'`;
-  const m = E.render({ subject: "s", body: `Hi {{client_name}} <b>gras</b> <a href="javascript:alert(3)">x</a>\n\n{{details}}` }, { client_name: evil }, { layout: "moderne", brand: evil, color: "#5b4cf5", footer: evil, detailRows: [["L<", evil]], actions: [{ label: evil, url: "https://x.example/a?b=1&c=2" }, { label: "bad", url: "https://x.example/\"onmouseover=\"x" }] });
+  const m = E.render({ subject: "s", body: `Hi {{client_name}} <b>gras</b> <a href="javascript:alert(3)">x</a>\n\n{{details}}` }, { client_name: evil }, { layout: "moderne", brand: evil, color: "#2f6b4f", footer: evil, detailRows: [["L<", evil]], actions: [{ label: evil, url: "https://x.example/a?b=1&c=2" }, { label: "bad", url: "https://x.example/\"onmouseover=\"x" }] });
   assert.doesNotMatch(m.html, /<script|<img|<b>|<a href="javascript/i);
   assert.match(m.html, /&lt;script&gt;/); assert.match(m.html, /&lt;b&gt;gras&lt;\/b&gt;/);
   assert.match(m.html, /href="https:\/\/x\.example\/a\?b=1&amp;c=2"/); assert.doesNotMatch(m.html, /onmouseover/);
@@ -44,14 +44,14 @@ test("échappement HTML des valeurs ET du texte du modèle (pas de HTML libre)",
 });
 
 test("URL de logo / bouton : seuls http(s) sont rendus", () => {
-  const m = E.render({ subject: "s", body: "x" }, {}, { layout: "sobre", brand: "B", color: "#5b4cf5", logoUrl: "javascript:alert(1)", detailRows: [], actions: [{ label: "Go", url: "javascript:alert(1)" }] });
+  const m = E.render({ subject: "s", body: "x" }, {}, { layout: "sobre", brand: "B", color: "#2f6b4f", logoUrl: "javascript:alert(1)", detailRows: [], actions: [{ label: "Go", url: "javascript:alert(1)" }] });
   assert.doesNotMatch(m.html, /javascript:|<img/);
-  const ok = E.render({ subject: "s", body: "x" }, {}, { layout: "sobre", brand: "B", color: "#5b4cf5", logoUrl: "https://cdn.example/logo.png", detailRows: [] });
+  const ok = E.render({ subject: "s", body: "x" }, {}, { layout: "sobre", brand: "B", color: "#2f6b4f", logoUrl: "https://cdn.example/logo.png", detailRows: [] });
   assert.match(ok.html, /<img src="https:\/\/cdn\.example\/logo\.png"/);
 });
 
 test("injection d'en-tête : objet sur une ligne, MIME sans en-tête supplémentaire", () => {
-  const m = E.render({ subject: "Hello {{client_name}}", body: "x" }, { client_name: "Eve\r\nBcc: victim@example.org" }, { layout: "sobre", brand: "B", color: "#5b4cf5", detailRows: [] });
+  const m = E.render({ subject: "Hello {{client_name}}", body: "x" }, { client_name: "Eve\r\nBcc: victim@example.org" }, { layout: "sobre", brand: "B", color: "#2f6b4f", detailRows: [] });
   assert.doesNotMatch(m.subject, /[\r\n]/);
   const raw = smtp.buildMessage({ from: "a@b.co", to: "c@d.co", subject: "Hi\r\nBcc: victim@example.org", body: "t", html: "<p>h</p>", host: "h" });
   const head = raw.split("\r\n\r\n")[0];

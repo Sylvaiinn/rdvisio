@@ -7,14 +7,14 @@ Audience: administrator. **Apparence** (Appearance) menu. Click **Enregistrer** 
 | Field | Effect |
 |---|---|
 | Nom affiché | by default the value of `APP_NAME` ("Rdvisio") |
-| Couleur | brand colour (`#5b4cf5` by default). A warning appears if contrast is insufficient; your choice is not changed |
+| Couleur | brand colour (sage green, `#2f6b4f` by default). A warning appears if contrast is insufficient; your choice is not changed |
 | Logo | "Déposez un logo ici" (drop a logo here) or **Parcourir**: PNG, JPEG, WebP or GIF (512 KB and 2048 px maximum, SVG refused), or an HTTPS address. Upload is immediate, without waiting for **Enregistrer**. It is stored in the database, so it is backed up |
 | Phrase d'accroche | tagline shown on the booking page |
 | Texte de confirmation | message after a booking |
 | Pied de page, Lien des mentions légales | footer and legal notice link of the booking page |
 | Afficher « Propulsé par Rdvisio » | untick to remove it |
 
-The logo is shown on the booking page, the sign-in page and HTML emails. Prefer an uploaded logo: a remote logo reveals visitors' IP addresses to its host.
+The logo is shown on the booking page, the sign-in page and HTML emails. Without an uploaded logo, the administration and the browser tab show the Rdvisio sage "R" monogram; the booking page and emails show no logo. Instances that already saved a colour or a logo keep them. Prefer an uploaded logo: a remote logo reveals visitors' IP addresses to its host.
 
 ## "Vocabulaire de votre métier" (your trade's vocabulary) card
 

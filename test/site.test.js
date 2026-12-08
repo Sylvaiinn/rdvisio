@@ -349,9 +349,21 @@ test("charte : logos, favicon et images de partage présents et sains ; charte.h
   assert.ok(html.length < 400 * 1024);
 });
 
-test("charte : le logo de l'application n'est pas remplacé tant que l'accent par défaut reste violet", () => {
-  assert.match(read("src", "settings.js"), /brand_color: "#5b4cf5"/);
-  assert.match(read("public", "logo.svg"), /#5b4cf5/);
+test("charte : l'application adopte la sauge par défaut (couleur, logo, favicon) et les champs ont une bordure à 3:1", () => {
+  assert.match(read("src", "settings.js"), /brand_color: "#2f6b4f"/);
+  assert.match(read("public", "app.css"), /--brand:#2f6b4f/);
+  const logo = read("public", "logo.svg"), mono = read("brand", "monogram.svg");
+  assert.match(logo, /#2f6b4f/);
+  assert.doesNotMatch(logo, /#5b4cf5/i);
+  assert.equal(logo.match(/ d="([^"]+)"/)[1], mono.match(/ d="([^"]+)"/)[1], "même R que brand/monogram.svg");
+  assert.match(logo, /aria-label="Rdvisio"/);
+  assert.equal(read("public", "favicon.svg"), read("brand", "favicon.svg"));
+  for (const page of ["admin", "book", "manage", "waitlist"]) assert.match(read("public", page + ".html"), /rel="icon" href="\/static\/favicon\.svg"/);
+  assert.doesNotMatch(read("brand", "charte.md"), /violet|5b4cf5/i);
+  const css = read("public", "app.css");
+  assert.ok(C.ratio(C.light["field-border"], C.light.surface) >= 3 && C.ratio(C.dark["field-border"], C.dark.surface) >= 3);
+  assert.ok(css.includes(":root{--field-border:" + C.light["field-border"] + "}"));
+  assert.ok(css.includes("prefers-color-scheme:dark){:root{--field-border:" + C.dark["field-border"]));
 });
 
 /* ───────────── déploiement ───────────── */

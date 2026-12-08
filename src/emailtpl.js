@@ -58,7 +58,7 @@ const paragraphs = (body) => String(body).replace(/\r\n?/g, "\n").split(/\n{2,}/
 const renderSubject = (tpl, vals) => renderPlain(tpl, vals).replace(/[\r\n\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim();
 
 /* ---------- mise en page HTML ---------- */
-const hex = (c) => (/^#[0-9a-fA-F]{6}$/.test(c) ? c : "#5b4cf5");
+const hex = (c) => (/^#[0-9a-fA-F]{6}$/.test(c) ? c : "#2f6b4f");
 const lumOf = (rgb) => { const [r, g, b] = rgb.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
 const rgbOf = (c) => { const n = parseInt(hex(c).slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
 function contrast(c) { return lumOf(rgbOf(c)) > 0.4 ? "#111827" : "#ffffff"; }
@@ -112,7 +112,7 @@ function renderHtml(o) {
   const outerBg = layout === "minimal" ? "#ffffff" : "#f3f4f6";
   return `<!doctype html>
 <html lang="${U.esc(o.lang || "fr")}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><meta name="supported-color-schemes" content="light dark"><title>${U.esc(o.subject)}</title>
-<style>@media (prefers-color-scheme: dark){.bg{background:#0f172a!important}.card{background:#1e293b!important;border-color:#334155!important}.tx{color:#e5e7eb!important}.mu{color:#9ca3af!important}.ln{border-color:#334155!important}.det td{background:#0f172a!important}.btn2{background:#1e293b!important}.btn2 a,.lk{color:#e0e7ff!important}}@media (max-width:620px){.w{width:100%!important}.pad{padding:20px!important}}</style></head>
+<style>@media (prefers-color-scheme: dark){.bg{background:#0f172a!important}.card{background:#1e293b!important;border-color:#334155!important}.tx{color:#e5e7eb!important}.mu{color:#9ca3af!important}.ln{border-color:#334155!important}.det td{background:#0f172a!important}.btn2{background:#1e293b!important}.btn2 a,.lk{color:#e5e7eb!important}}@media (max-width:620px){.w{width:100%!important}.pad{padding:20px!important}}</style></head>
 <body class="bg" style="margin:0;padding:0;background:${outerBg};"><table role="presentation" class="bg" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${outerBg}" style="background:${outerBg};"><tr><td align="center" style="padding:24px 12px;">
 <table role="presentation" class="w card" width="600" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff" style="width:600px;max-width:600px;background:#ffffff;${wrapStyle}">${head}
 <tr><td class="pad" style="padding:${bodyPad};">${blocks}${acts}</td></tr>

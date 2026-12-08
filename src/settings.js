@@ -1,7 +1,7 @@
 "use strict";
 const DEFAULTS = {
   brand_name: "",            // vide = APP_NAME
-  brand_color: "#5b4cf5",
+  brand_color: "#2f6b4f",
   logo_url: "",
   tagline: "Prenez rendez-vous en ligne en quelques clics.",
   tz: "Europe/Paris",

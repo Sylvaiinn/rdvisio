@@ -69,7 +69,7 @@ test("M4 : garde de contraste de la couleur de marque (--on-brand, --brand-ink)"
   assert.equal(brandGuard("#c65d00", false).onBrand, "#000000", "teinte moyenne : noir pur pour atteindre 4,5:1");
   assert.ok(ratioOf(parseHex("#f5c518"), parseHex(yellow.onBrand)) >= 4.5);
   assert.ok(yellow.inkChanged && yellow.focus, "encre et anneau de focus corrigés pour une marque claire");
-  const def = brandGuard("#5b4cf5", false);
+  const def = brandGuard("#2f6b4f", false);
   assert.equal(def.onBrand, "#ffffff"); assert.equal(def.inkChanged, false); assert.equal(def.focus, null); assert.equal(def.hover, null);
   assert.equal(brandGuard("pas-une-couleur", false), null);
   assert.equal(brandGuard("#abc", false).onBrand, "#111111");

@@ -11,7 +11,7 @@ Public : propriétaire. Placez-les dans `.env` (lu par `compose.yaml`), puis `do
 | `HOST` | `0.0.0.0` | Adresse d'écoute du serveur. |
 | `DATA_DIR` | `./data` (`/data` dans l'image Docker) | Dossier de la base, du secret et des sauvegardes. |
 | `APP_SECRET` | généré dans `DATA_DIR/.secret` | Secret applicatif qui chiffre les mots de passe SMTP, secrets 2FA, SSO et adresses de calendriers. Facultatif. |
-| `TRUST_PROXY` | `0` | Nombre de relais devant l'application : 1 derrière un reverse proxy, 2 avec un CDN devant. `.env.example` propose 1. |
+| `TRUST_PROXY` | `0` | Nombre de relais devant l'application : 1 derrière un reverse proxy, 2 avec un CDN devant. `.env.example` propose 1 (le compose n'écoute que sur 127.0.0.1, donc derrière un proxy) ; sans cette ligne, la valeur est 0. |
 | `APP_NAME` | `Rdvisio` | Nom affiché tant que « Nom affiché » (Apparence) est vide. |
 | `SETUP_TOKEN` | vide | Si défini, l'écran de création du propriétaire exige ce code. |
 | `SESSION_HOURS` | `12` | Durée d'une session d'administration, en heures. |

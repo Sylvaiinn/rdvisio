@@ -17,3 +17,8 @@ Rien n'a été corrigé dans le produit. Constats faits en écrivant le guide.
 13. `compose.yaml` fixe `rdv:1.9.0` en dur : le numéro de version est à tenir à jour à chaque publication.
 14. Le guide ne peut pas dire si l'image `ghcr.io/…/rdvisio` est publique : à vérifier avant de proposer `RDV_IMAGE` aux déployeurs.
 15. Images : le brief donne `../img/NOM.png` ; depuis `docs/guide/en/`, `../img` pointe sur `docs/guide/img`. Les pages EN utilisent `../../img/` (même dossier `docs/img/` que le français).
+
+## Traitement en 1.9.1
+
+Corrigés : 1 (renvois `docs-notes/` du `.env.example` et de `compose.yaml` ; le commentaire de `src/holidays.js` vers `docs-notes/feat-policies.md`, fichier inexistant, reste à reprendre), 2 (README : Node.js 24 dans l'image, 22.13 ou plus en exécution directe), 3 (chemins de menu du README, du `.env.example` et de `docs/mise-a-jour.md`), 5 (README : RDVB3, RDVB2 lisible), 6 (page Intégrations : renvoi à la carte « Réglages des intégrations »), 7 (éditeur de webhook, README et liste `events` de l'API : `booking.paid` et `waitlist.*`), 8 (texte de la page Équipe), 9 (titres « Courriels (SMTP) » et « Accès (SSO) »), 10 (variables ajoutées à `.env.example`, `TRUST_PROXY` expliqué), 11 (README : seuls les messages des 3 derniers jours repartent), 12 (`docs/sms-webhook.md`).
+Non traités : 4 (historique du CHANGELOG), 13, 14, 15 (informatifs).

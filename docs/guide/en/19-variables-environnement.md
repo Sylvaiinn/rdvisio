@@ -11,7 +11,7 @@ Audience: owner. Put them in `.env` (read by `compose.yaml`), then `docker compo
 | `HOST` | `0.0.0.0` | Address the server listens on. |
 | `DATA_DIR` | `./data` (`/data` in the Docker image) | Folder for the database, the secret and the backups. |
 | `APP_SECRET` | generated in `DATA_DIR/.secret` | Application secret that encrypts SMTP passwords, 2FA secrets, SSO secrets and calendar addresses. Optional. |
-| `TRUST_PROXY` | `0` | Number of relays in front of the application: 1 behind a reverse proxy, 2 with a CDN in front. `.env.example` suggests 1. |
+| `TRUST_PROXY` | `0` | Number of relays in front of the application: 1 behind a reverse proxy, 2 with a CDN in front. `.env.example` suggests 1 (the compose only listens on 127.0.0.1, so behind a proxy); without that line the value is 0. |
 | `APP_NAME` | `Rdvisio` | Name shown while "Nom affiché" (Apparence) is empty. |
 | `SETUP_TOKEN` | empty | If set, the owner creation screen requires this code. |
 | `SESSION_HOURS` | `12` | Length of an admin session, in hours. |

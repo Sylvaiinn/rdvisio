@@ -4,7 +4,7 @@ Rdvisio n'embarque aucun fournisseur. À chaque événement (confirmation, rappe
 `POST` JSON vers **votre** passerelle : un modem/une passerelle SMS auto-hébergée, ntfy, Gotify, un pont Signal, un script maison…
 
 ## Activer
-Admin › **Messages courts (SMS)** :
+Communication › **Messages courts (SMS)** :
 1. cocher « Activer les messages courts » (réglage `sms_enabled`, désactivé par défaut) ;
 2. saisir l'URL du webhook (**https obligatoire**, mêmes protections SSRF que les webhooks : adresses privées/locales,
    identifiants dans l'URL et redirections refusés ; `ALLOW_PRIVATE_WEBHOOKS=true` lève seulement l'interdiction des adresses privées) ;

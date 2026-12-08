@@ -8,6 +8,7 @@
     "line": "#ebebe8",
     "line-strong": "#dcdcd8",
     "hover": "#f3f3f1",
+    "field-border": "#8a8a85",
     "ok": "#17693f",
     "warn": "#8a5a00",
     "bad": "#c0392b",
@@ -24,6 +25,7 @@
     "line": "#2a2927",
     "line-strong": "#3a3935",
     "hover": "#242423",
+    "field-border": "#8d8b84",
     "ok": "#58c58a",
     "warn": "#e0b04a",
     "bad": "#f1867d",
@@ -118,6 +120,30 @@
       "min": 3
     },
     {
+      "mode": "clair",
+      "name": "Bordure de champ de l'application (field-border sur surface), WCAG 1.4.11",
+      "fg": "#8a8a85",
+      "bg": "#ffffff",
+      "ratio": 3.47,
+      "min": 3
+    },
+    {
+      "mode": "clair",
+      "name": "Bordure de champ de l'application (field-border sur side)",
+      "fg": "#8a8a85",
+      "bg": "#f9f9f8",
+      "ratio": 3.29,
+      "min": 3
+    },
+    {
+      "mode": "clair",
+      "name": "Bordure de champ de l'application (field-border sur hover)",
+      "fg": "#8a8a85",
+      "bg": "#f3f3f1",
+      "ratio": 3.12,
+      "min": 3
+    },
+    {
       "mode": "sombre",
       "name": "Texte courant (fg sur bg)",
       "fg": "#ecebe8",
@@ -195,6 +221,30 @@
       "fg": "#9b9992",
       "bg": "#161615",
       "ratio": 6.35,
+      "min": 3
+    },
+    {
+      "mode": "sombre",
+      "name": "Bordure de champ de l'application (field-border sur surface), WCAG 1.4.11",
+      "fg": "#8d8b84",
+      "bg": "#1c1c1b",
+      "ratio": 5,
+      "min": 3
+    },
+    {
+      "mode": "sombre",
+      "name": "Bordure de champ de l'application (field-border sur side)",
+      "fg": "#8d8b84",
+      "bg": "#191918",
+      "ratio": 5.16,
+      "min": 3
+    },
+    {
+      "mode": "sombre",
+      "name": "Bordure de champ de l'application (field-border sur hover)",
+      "fg": "#8d8b84",
+      "bg": "#242423",
+      "ratio": 4.56,
       "min": 3
     },
     {

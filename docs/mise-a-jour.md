@@ -2,7 +2,7 @@
 
 ## Principe
 
-- **Vérification (désactivée par défaut)** : Admin › À propos › « Vérifier les nouvelles versions » (réglage `update_check`).
+- **Vérification (désactivée par défaut)** : Système › À propos › « Vérifier les nouvelles versions » (réglage `update_check`).
   Activée, l'application lit `https://api.github.com/repos/$UPDATE_REPO/releases/latest` (sans jeton, 10 s, cache 12 h,
   aucune donnée de l'instance, jamais de redirection hors de `api.github.com`). Désactivée : aucun appel sortant.
 - **Bouton** : visible seulement si `RDV_UPDATER_DIR` est monté, qu'une version plus récente existe et que vous êtes
@@ -35,7 +35,7 @@ docker compose up -d
 systemctl daemon-reload && systemctl enable --now rdvisio-updater.timer
 ```
 
-Puis : Admin › À propos › activer la vérification. Journal : `journalctl -u rdvisio-updater`.
+Puis : Système › À propos › activer la vérification. Journal : `journalctl -u rdvisio-updater`.
 Si l'unité n'est pas à `/srv/rdvisio-updater`, adaptez `ConditionPathExists` dans `rdvisio-updater.service`.
 
 ## Notes

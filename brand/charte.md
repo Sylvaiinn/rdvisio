@@ -1,6 +1,6 @@
 # Charte graphique Rdvisio
 
-Version de la charte : 1.0 (pour Rdvisio 1.9.0). Cette charte décrit l'identité du projet (site, dépôt, supports, vidéo). Elle s'appuie sur les variables CSS réelles de `public/app.css` : les neutres, les couleurs d'état, les rayons et la police sont ceux de l'application, seule la couleur d'accent est choisie pour le projet (voir « Alignement avec l'application »).
+Version de la charte : 1.1 (pour Rdvisio 1.9.1). Cette charte décrit l'identité du projet (site, dépôt, supports, vidéo). Elle s'appuie sur les variables CSS réelles de `public/app.css` : les neutres, les couleurs d'état, les rayons et la police sont ceux de l'application, la couleur d'accent est la sauge, désormais aussi celle par défaut de l'application (voir « Alignement avec l'application »).
 
 ## Principes
 
@@ -49,6 +49,7 @@ Les noms de variables sont ceux de `public/app.css`. L'accent est le réglage «
 | `--line` | `#ebebe8` | `#2a2927` | Filets |
 | `--line-strong` | `#dcdcd8` | `#3a3935` | Bordures d'images et de cartes |
 | `--hover` | `#f3f3f1` | `#242423` | Survol |
+| `--field-border` | `#8a8a85` | `#8d8b84` | Bordure des champs de l'application (input, select, textarea) |
 | `--ok` | `#17693f` | `#58c58a` | Succès |
 | `--warn` | `#8a5a00` | `#e0b04a` | Avertissement |
 | `--bad` | `#c0392b` | `#f1867d` | Erreur |
@@ -67,12 +68,14 @@ Décoratives, hors texte : sauge 300 `#8fc4a4` (monogramme sur fond sombre, pied
 | Clair | Blanc sur `--brand` (bouton principal) | 6,29 | 4,5 | AA |
 | Clair | `--ok` / `--warn` / `--bad` sur `--bg` | 6,71 / 5,93 / 5,44 | 4,5 | AA |
 | Clair | Bordure de contrôle `--muted` sur `--bg` | 5,36 | 3 | AA (1.4.11) |
+| Clair | Bordure de champ `--field-border` sur `--surface` / `--side` / `--hover` | 3,47 / 3,29 / 3,12 | 3 | AA (1.4.11) |
 | Sombre | Texte `--fg` sur `--bg` | 15,19 | 4,5 | AA et AAA |
 | Sombre | `--muted` sur `--bg` | 6,35 | 4,5 | AA |
 | Sombre | `--muted` sur `--side` | 6,17 | 4,5 | AA |
 | Sombre | Lien `--brand-ink` sur `--bg` | 7,49 | 4,5 | AA et AAA |
 | Sombre | Lien sur fond `--weak` | 5,78 | 4,5 | AA |
 | Sombre | Blanc sur `--brand` (bouton principal) | 6,29 | 4,5 | AA |
+| Sombre | Bordure de champ `--field-border` sur `--surface` / `--side` / `--hover` | 5,00 / 5,16 / 4,56 | 3 | AA (1.4.11) |
 | Sombre | `--ok` / `--warn` / `--bad` sur `--bg` | 8,42 / 9,04 / 7,28 | 4,5 | AA et AAA |
 | Logo | R blanc sur sauge 700 / R encre sur sauge 300 | 6,29 / 9,14 | 3 | AA |
 | Logo | Logotype encre sur blanc / clair sur encre | 16,51 / 15,19 | 4,5 | AA et AAA |
@@ -128,6 +131,7 @@ Recommandations de déclinaison (calquées sur la charte, à ajuster à la réal
 
 ## Alignement avec l'application
 
-- L'accent par défaut de l'application (`brand_color` dans `src/settings.js`) est le violet `#5b4cf5`, et le logo servi par `public/logo.svg` est le calendrier violet correspondant. La charte du projet retient le vert sauge `#2f6b4f` : il est valide comme couleur d'instance (réglage Apparence) et c'est celui des captures du site.
-- **`public/logo.svg` n'est pas remplacé** : un monogramme sauge dans une interface restée violette par défaut serait incohérent. Pour adopter l'identité sauge dans l'application, il faudrait changer ensemble `brand_color` par défaut (`src/settings.js`, `src/db.js`) et `public/logo.svg` (par `brand/monogram.svg`) ; cette décision est laissée au mainteneur. L'administrateur d'une instance peut toujours téléverser son propre logo.
-- **Constat d'accessibilité sur l'application** : la bordure de champ `--line-strong` (`#dcdcd8` sur blanc, 1,38 : 1 ; `#3a3935` sur `#161615`, 1,57 : 1) est sous les 3 : 1 de WCAG 1.4.11. La charte utilise `--muted` pour les contours de contrôles du site.
+- Depuis Rdvisio 1.9.1, l'accent par défaut de l'application (`brand_color` dans `src/settings.js`) est la sauge `#2f6b4f`, comme la charte. `public/logo.svg` est le monogramme « R » (`brand/monogram.svg`) et `public/favicon.svg` est `brand/favicon.svg` (trait plus épais, lisible à 16 px).
+- Les instances qui ont déjà enregistré une couleur ou un logo (réglage Apparence) les conservent : seul le défaut change, et un logo téléversé remplace toujours le monogramme.
+- Texte sur la marque : blanc sur sauge `#2f6b4f`, 6,29 : 1 en clair comme en sombre. La couleur reste modifiable ; l'administration avertit quand une couleur choisie donne un contraste insuffisant.
+- Bordure des champs : l'application utilise `--field-border` (`#8a8a85` en clair, `#8d8b84` en sombre), au moins 3 : 1 contre `--surface`, `--side` et `--hover` (WCAG 1.4.11, tableau ci-dessus). `--line-strong` (`#dcdcd8`, `#3a3935`) reste réservé aux séparateurs et aux bordures de boutons, qui portent un texte.

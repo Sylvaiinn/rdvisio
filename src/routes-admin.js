@@ -318,7 +318,7 @@ function register(app, router) {
   };
   router.post("/api/admin/resources", (c) => {
     const ctx = A(c, "config:write"); const d = resData(c.body || {}, true);
-    const r = db.prepare("INSERT INTO resources(name,kind,color,active,position,priority,description) VALUES(?,?,?,?,?,?,?)").run(d.name, d.kind || "person", d.color || "#5b4cf5", d.active ?? 1, d.position ?? num(db.prepare("SELECT COALESCE(MAX(position),0)+1 p FROM resources").get().p), d.priority ?? 0, d.description || "");
+    const r = db.prepare("INSERT INTO resources(name,kind,color,active,position,priority,description) VALUES(?,?,?,?,?,?,?)").run(d.name, d.kind || "person", d.color || "#2f6b4f", d.active ?? 1, d.position ?? num(db.prepare("SELECT COALESCE(MAX(position),0)+1 p FROM resources").get().p), d.priority ?? 0, d.description || "");
     const id = num(r.lastInsertRowid);
     if (c.body.availability) setAvail(id, c.body.availability);
     audit.log(ctx, "resource.created", { type: "resource", id }, { name: d.name });
@@ -638,11 +638,11 @@ function register(app, router) {
   /* ---------- webhooks ---------- */
   router.get("/api/admin/webhooks", (c) => {
     A(c, "config:write");
-    c.json(200, { enabled: cfg.webhooks, items: db.prepare("SELECT id,url,events,active,failures,created_at FROM webhooks ORDER BY id").all().map((w) => ({ ...w, active: !!w.active })), events: ["booking.created", "booking.cancelled", "booking.moved", "booking.status", "booking.paid", "ping"] });
+    c.json(200, { enabled: cfg.webhooks, items: db.prepare("SELECT id,url,events,active,failures,created_at FROM webhooks ORDER BY id").all().map((w) => ({ ...w, active: !!w.active })), events: ["booking.created", "booking.cancelled", "booking.moved", "booking.status", "booking.paid", "waitlist.joined", "waitlist.offered", "waitlist.expired", "waitlist.converted", "ping"] });
   });
   router.post("/api/admin/webhooks", (c) => {
     const ctx = A(c, "config:write"); const b = c.body || {};
-    if (!cfg.webhooks) throw new U.HttpError(409, "Webhooks désactivés sur cette instance (WEBHOOKS_ENABLED=true).");
+    if (!cfg.webhooks) throw new U.HttpError(409, "Webhooks désactivés sur cette instance : activez-les dans Système › Intégrations, carte « Réglages des intégrations ».");
     if (!/^https?:\/\/[^\s"'<>]+$/.test(b.url || "")) throw new U.HttpError(400, "URL invalide.");
     const secret = "whsec_" + U.rand(24);
     const ev = b.events && b.events !== "*" ? [].concat(b.events).join(",") : "*";

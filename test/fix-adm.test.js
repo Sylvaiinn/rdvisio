@@ -94,7 +94,7 @@ test("M5/M6 : agenda et actions de tableaux nommés", () => {
 test("M4 : contrastInfo() avertit pour une marque peu lisible, pas pour la marque par défaut", () => {
   const src = [grab(admin, /function contrastInfo[\s\S]*?\n\}\n/), grab(admin, /const fr1 = [^\n]*\n/)].join("\n");
   const { contrastInfo, fr1 } = new Function(`${src}\nreturn { contrastInfo, fr1 };`)();
-  const def = contrastInfo("#5b4cf5");
+  const def = contrastInfo("#2f6b4f");
   assert.ok(def.ok && def.text === "clair" && def.textRatio > 5.4);
   const yellow = contrastInfo("#f5c518");
   assert.strictEqual(yellow.text, "sombre");

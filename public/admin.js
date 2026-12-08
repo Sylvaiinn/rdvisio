@@ -301,7 +301,7 @@ async function agendaPage(el) {
       const top = (b.start - ds) / 3600000 * HH - h0 * HH, hgt = Math.max(24, (b.end - b.start) / 3600000 * HH - 2);
       const svc = SERVICES.find((x) => x.id === b.service.id), n = lanes.length;
       const ev = h("button", { class: "ev" + (b.end < Date.now() ? " past" : ""), title: `${b.name} — ${b.service.name}`, "aria-label": `${fmtTime(b.start)} ${b.name}, ${b.service.name}, ${dayLabel(k)}, fin ${fmtTime(b.end)}, ${STATUS[b.status] || b.status}`, on: { click: (e) => { e.stopPropagation(); bookingDetail(b.id); } } }, h("b", {}, `${fmtTime(b.start)} ${b.name}`), hgt > 40 ? b.service.name : null);
-      ev.style.top = top + "px"; ev.style.height = hgt + "px"; ev.style.setProperty("--c", (svc && svc.color) || "#5b4cf5");
+      ev.style.top = top + "px"; ev.style.height = hgt + "px"; ev.style.setProperty("--c", (svc && svc.color) || "#2f6b4f");
       if (n > 1) { ev.style.left = `calc(${b._l / n * 100}% + 2px)`; ev.style.right = `calc(${(1 - (b._l + 1) / n) * 100}% + 2px)`; }
       col.append(ev);
     }
@@ -351,7 +351,7 @@ async function bookingsPage(el) {
     h("button", { type: "button", disabled: first + items.length >= total, on: { click: () => goPage(1) } }, "Suivant"));
   const agendaOf = (b) => (b.resource_ids || []).map((id) => (RESOURCES.find((x) => x.id === id) || {}).name).filter(Boolean).join(", ") || "—";
   const sortTh = h("th", { scope: "col", "data-label": "Date", "aria-sort": order === "desc" ? "descending" : "ascending" }, h("button", { type: "button", class: "link", "aria-label": "Date : trier du plus " + (order === "desc" ? "ancien au plus récent" : "récent au plus ancien"), on: { click: () => { BF.order = order === "desc" ? "asc" : "desc"; bookingsPage(el); } } }, "Date", h("span", { "aria-hidden": "true" }, order === "desc" ? " ↓" : " ↑")));
-  mount(el, h("div", { class: "bar" }, h("h1", {}, "Rendez-vous"), h("div", { class: "row fit" }, h("a", { class: "btn", href: "/api/admin/bookings/export?" + exportQ }, "Exporter (CSV)"), h("button", { class: "primary", on: { click: () => newBooking() } }, "+ Nouveau"))),
+  mount(el, h("div", { class: "bar" }, h("h1", {}, "Rendez-vous"), h("div", { class: "row fit" }, isAdmin() ? h("a", { class: "btn", href: "/api/admin/bookings/export?" + exportQ }, "Exporter (CSV)") : null, h("button", { class: "primary", on: { click: () => newBooking() } }, "+ Nouveau"))),
     h("div", { class: "card" }, f), h("div", { class: "card scroll" }, items.length ? h("table", {}, cap("Rendez-vous"), h("thead", {}, h("tr", {}, sortTh, ths(["Client", "Service", "Agenda", "Places", "Statut", ""]))), h("tbody", {}, items.map((b) => h("tr", {},
       h("td", {}, fmtShortDay(b.start) + " " + fmtTime(b.start)), h("td", {}, b.name, h("div", { class: "muted small" }, b.email)), h("td", { class: "lng" }, b.service.name), h("td", { class: "lng" }, agendaOf(b)), h("td", {}, String(b.seats || 1)), h("td", {}, statusBadge(b.status)),
       h("td", { class: "right" }, h("button", { class: "link", "aria-label": `Détails du rendez-vous de ${b.name}, ${fmtShortDay(b.start)} ${fmtTime(b.start)}`, on: { click: () => bookingDetail(b.id) } }, "Détails")))))) : h("p", { class: "muted" }, "Aucun rendez-vous pour ces critères."), pager));
@@ -428,7 +428,7 @@ const svcOpen = () => { try { const v = JSON.parse(sessionStorage.getItem(SVC_KE
 const toCents = (v) => Math.max(0, Math.round(parseFloat(String(v || "0").replace(",", ".")) * 100) || 0);
 async function serviceEditor(s = null) {
   let G = null; try { G = (await api("GET", "/api/admin/settings")).settings; } catch {}
-  const n = !s; s = s || { name: "", description: "", duration_min: 30, buffer_before: 0, buffer_after: 0, price_cents: 0, currency: "EUR", location: "onsite", location_detail: "", visio_mode: "none", visio_url: "", capacity: 1, max_seats: 1, require_all_resources: false, client_choice: false, min_notice_min: 120, max_days_ahead: 60, step_min: 0, slot_step: null, active: true, require_phone: false, color: "#5b4cf5", questions: [], resource_ids: [], payment_url: "", payment_note: "", deposit_cents: 0 };
+  const n = !s; s = s || { name: "", description: "", duration_min: 30, buffer_before: 0, buffer_after: 0, price_cents: 0, currency: "EUR", location: "onsite", location_detail: "", visio_mode: "none", visio_url: "", capacity: 1, max_seats: 1, require_all_resources: false, client_choice: false, min_notice_min: 120, max_days_ahead: 60, step_min: 0, slot_step: null, active: true, require_phone: false, color: "#2f6b4f", questions: [], resource_ids: [], payment_url: "", payment_note: "", deposit_cents: 0 };
   const qBox = h("div", {}); let qs = JSON.parse(JSON.stringify(s.questions));
   const drawQ = (focusIdx) => { mount(qBox, qs.map((q, i) => h("div", { class: "row", style: "margin-bottom:6px" }, h("input", { value: q.label, placeholder: "Question", "aria-label": `Question ${i + 1}`, on: { input: (e) => q.label = e.target.value } }),
     h("select", { "aria-label": `Type de la question ${i + 1}`, on: { change: (e) => { q.type = e.target.value; drawQ(); } } }, [["text", "Texte court"], ["textarea", "Texte long"], ["select", "Liste"]].map(([v, l]) => h("option", { value: v, selected: q.type === v }, l))),
@@ -567,7 +567,7 @@ function photoBox(r) {
   return h("div", { role: "group", "aria-labelledby": lid }, lbl("Photo (facultative)", lid), box);
 }
 function resourceEditor(r = null) {
-  const n = !r; r = r || { name: "", kind: "person", color: "#5b4cf5", active: true, priority: 0, availability: [{ weekday: 1, start: "09:00", end: "12:00" }, { weekday: 1, start: "14:00", end: "18:00" }] };
+  const n = !r; r = r || { name: "", kind: "person", color: "#2f6b4f", active: true, priority: 0, availability: [{ weekday: 1, start: "09:00", end: "12:00" }, { weekday: 1, start: "14:00", end: "18:00" }] };
   const av = JSON.parse(JSON.stringify(r.availability));
   const box = h("div", {});
   const draw = (focusSel) => { mount(box, WD_ORDER.map((d) => { let k = 0; const dn = WD[d].toLowerCase(); return h("div", { class: "hours" }, h("strong", {}, WD[d]), h("div", {}, av.map((a, i) => { if (a.weekday !== d) return null; k++; return h("div", { class: "range" }, h("input", { type: "time", value: a.start, "aria-label": `${WD[d]}, début de la plage ${k}`, on: { change: (e) => a.start = e.target.value } }), "→", h("input", { type: "time", value: a.end, "aria-label": `${WD[d]}, fin de la plage ${k}`, on: { change: (e) => a.end = e.target.value } }), h("button", { type: "button", class: "link", "aria-label": `Supprimer la plage ${k} du ${dn}`, on: { click: () => { av.splice(i, 1); draw(`[data-add="${d}"]`); } } }, "✕")); }),
@@ -752,7 +752,7 @@ async function opsPage(el) {
     public_enabled: !!d.public_enabled, booking_rate_per_hour: +d.rate, max_open_per_email: +d.max_open, jitsi_url: d.jitsi_url }), () => opsPage(el));
   f.after(
     h("div", { class: "card" }, h("h2", {}, "État de l'instance"), h("dl", {}, h("dt", {}, "Adresse publique"), h("dd", {}, env.public_url), h("dt", {}, "E-mails (SMTP)"), h("dd", {}, env.smtp ? (env.smtp === "ui" ? "configuré dans l'interface" : "configuré par variable d'environnement") : "non configuré"), h("dt", {}, "SSO (OIDC)"), h("dd", {}, env.oidc || "non configuré"),
-      h("dt", {}, "Serveur MCP"), h("dd", {}, env.mcp ? env.public_url + "/mcp" : "désactivé"), h("dt", {}, "Webhooks"), h("dd", {}, env.webhooks ? "activés" : "désactivés (WEBHOOKS_ENABLED)"), h("dt", {}, "Envoi SIEM"), h("dd", {}, env.siem ? "actif" : "inactif"),
+      h("dt", {}, "Serveur MCP"), h("dd", {}, env.mcp ? env.public_url + "/mcp" : "désactivé"), h("dt", {}, "Webhooks"), h("dd", {}, env.webhooks ? "activés" : "désactivés (carte « Réglages des intégrations » de la page Intégrations)"), h("dt", {}, "Envoi SIEM"), h("dd", {}, env.siem ? "actif" : "inactif"),
       h("dt", {}, "Sauvegarde"), h("dd", {}, env.backup_auto ? "quotidienne" + (env.backup_encrypted ? ", chiffrée" : ", non chiffrée (définissez BACKUP_KEY)") : "désactivée"), h("dt", {}, "Conservation"), h("dd", {}, `audit ${env.retention.audit_days} j, adresses IP ${env.retention.ip_days} j`)),
       h("a", { class: "btn", href: "#email" }, icon("mail"), "Configurer les courriels")),
     h("div", { class: "card" }, h("h2", {}, "Flux d'agenda (iCalendar)"), h("p", { class: "muted small" }, "Abonnez Google Agenda, Outlook ou Apple Calendar à cette adresse (lecture seule). Elle contient les rendez-vous confirmés des 4 prochains mois, sans nom de client."),
@@ -853,7 +853,7 @@ async function emailPage(el) {
     mount(res, h("p", { class: "muted" }, "Envoi en cours…")); const r = await api("POST", "/api/admin/smtp/test", { to: test.to.value });
     mount(res, r.ok ? h("div", { class: "notice ok" }, icon("check"), `Message envoyé à ${r.to}. Vérifiez la boîte de réception (et les indésirables).`) : h("div", { class: "notice err" }, icon("alert"), r.error));
   }); } } }, field("Envoyer un message de test à", inp("to", ME.email, { type: "email", required: true })), h("button", { class: "primary", disabled: !cur.source }, icon("mail"), "Tester"));
-  mount(el, pageHead("Courriels", "Confirmations, rappels et annulations partent par ce serveur SMTP."),
+  mount(el, pageHead("Courriels (SMTP)", "Confirmations, rappels et annulations partent par ce serveur SMTP."),
     h("div", { class: "card" }, h("div", { class: "bar" }, h("h2", {}, "Serveur d'envoi"), cur.source ? h("span", { class: "badge ok" }, icon("check"), cur.source === "ui" ? "Configuré ici" : "Configuré par variable d'environnement") : h("span", { class: "badge pending" }, "Non configuré")), f),
     h("div", { class: "card" }, h("h2", {}, "Tester"), test, res),
     h("div", { class: "card" }, h("h2", {}, "File d'envoi"), ob.items.length ? h("div", { class: "scroll" }, h("table", {}, cap("File d'envoi des courriels"), h("thead", {}, h("tr", {}, ths(["Date", "Destinataire", "Objet", "Statut"]))), h("tbody", {}, ob.items.slice(0, 15).map((m) => h("tr", {}, h("td", {}, fmtShortDay(m.created_at) + " " + fmtTime(m.created_at)), h("td", {}, m.to_addr), h("td", {}, m.subject), h("td", {}, h("span", { class: "badge " + m.status }, m.status), m.last_error ? h("div", { class: "muted small" }, m.last_error) : null)))))) : h("div", { class: "empty" }, icon("inbox"), h("span", {}, "Aucun message pour l'instant."))));
@@ -893,7 +893,7 @@ async function accessPage(el) {
     h("div", { class: "row fit", style: "margin-top:12px" }, h("button", { class: "primary", on: { click: () => run(async () => { await api("PUT", "/api/admin/sso", { allow_unverified_email: gen.allow_unverified_email.checked, require_provider_mfa: gen.require_provider_mfa.checked }); toast("Enregistré."); accessPage(el); }) } }, icon("check"), "Enregistrer")));
   const del = (id, lab) => (id === "oidc" ? v.oidc : v.google).source === "ui" ? h("button", { on: { click: async () => { if (await confirmBox(`Retirer la configuration ${lab} ?`, `La configuration enregistrée ici (dont le secret client) est supprimée : plus personne ne pourra se connecter par ${lab}. Le compte local reste disponible.`, "Retirer")) run(async () => { await api("DELETE", `/api/admin/sso/${id}`); accessPage(el); }); } } }, "Retirer") : null;
 
-  mount(el, pageHead("Accès", "Comment les membres de l'équipe se connectent à l'administration."),
+  mount(el, pageHead("Accès (SSO)", "Comment les membres de l'équipe se connectent à l'administration."),
     h("div", { class: "notice ok" }, "Le compte local (e-mail et mot de passe) reste toujours disponible. Les clients qui réservent n'ont pas de compte."),
     h("div", { class: "card" }, h("div", { class: "bar" }, h("h2", {}, "OpenID Connect"), srcBadge(v.oidc)), 
       v.oidc.source === "env" ? h("p", { class: "muted small" }, "Cette configuration vient des variables d'environnement. Enregistrer ici la remplace ; « Retirer » la restaure.") : null,
@@ -911,7 +911,7 @@ async function teamPage(el) {
   const u = (await api("GET", "/api/admin/users")).items;
   mount(el, h("div", { class: "bar" }, h("h1", {}, "Équipe"), h("button", { class: "primary", on: { click: () => userEditor() } }, icon("plus"), "Ajouter ou inviter")),
     h("div", { class: "card scroll" }, h("table", {}, cap("Équipe"), h("thead", {}, h("tr", {}, ths(["Nom", "Rôle", "2FA", "Connexion", "Dernière connexion", ""]))), h("tbody", {}, u.map((x) => h("tr", {}, h("td", {}, x.name, h("div", { class: "muted small" }, x.email), x.active ? null : h("span", { class: "badge cancelled" }, "désactivé"), x.invited ? h("span", { class: "badge pending" }, "invité, pas encore connecté") : null), h("td", {}, ROLE[x.role]), h("td", {}, x.totp_enabled ? h("span", { "aria-label": "activée" }, "✔") : h("span", { "aria-label": "non activée" }, "—")), h("td", {}, x.sso ? "SSO" : "Local"), h("td", {}, x.last_login ? fmtShortDay(x.last_login) : "—"), h("td", { class: "right" }, h("button", { class: "link", "aria-label": `Modifier le compte de ${x.name}`, on: { click: () => userEditor(x) } }, "Modifier")))))),
-    h("p", { class: "muted small" }, "Propriétaire et administrateur : tout. Équipe : rendez-vous et consultation de la configuration.")));
+    h("p", { class: "muted small" }, "Propriétaire et administrateur : tout. Équipe : Activité (tableau de bord, agenda, rendez-vous, liste d'attente) et Mon compte, sans accès à la configuration.")));
 }
 function userEditor(u = null) {
   const n = !u; u = u || { name: "", email: "", role: "staff", active: true };
@@ -955,10 +955,10 @@ async function integrationsPage(el) {
       tk.items.length ? h("div", { class: "scroll" }, h("table", {}, cap("Jetons d'API"), h("thead", {}, h("tr", {}, ths(["Nom", "Portées", "Dernier usage", "Expire", ""]))), h("tbody", {}, tk.items.map((t) => h("tr", {}, h("td", {}, t.name, h("div", { class: "muted small mono" }, t.prefix + "…")), h("td", {}, t.scopes.join(", "), t.service_ids ? h("div", { class: "muted small" }, "limité à " + t.service_ids.length + " service(s)") : null), h("td", {}, t.last_used ? fmtShortDay(t.last_used) : "jamais"), h("td", {}, t.expires_at ? fmtShortDay(t.expires_at) : "—"),
         h("td", { class: "right" }, t.revoked ? h("span", { class: "badge cancelled" }, "révoqué") : h("button", { class: "link", "aria-label": "Révoquer le jeton " + t.name, on: { click: async () => { if (await confirmBox(`Révoquer le jeton « ${t.name} » ?`, `Les applications qui utilisent ce jeton (${t.prefix}…) perdent l'accès immédiatement. Cette action est définitive.`, "Révoquer")) run(async () => { await api("DELETE", "/api/admin/tokens/" + t.id); integrationsPage(el); }); } } }, "Révoquer"))))))) : h("p", { class: "muted" }, "Aucun jeton.")),
     h("div", { class: "card" }, h("h2", {}, "Serveur MCP"), APPINFO.mcp ? [h("p", {}, "Point d'accès : ", h("code", {}, mcp)), h("p", { class: "muted small" }, "Créez un jeton, puis déclarez le serveur dans votre assistant. Exemple :"), h("pre", {}, JSON.stringify({ mcpServers: { rdv: { url: mcp, headers: { Authorization: "Bearer <jeton>" } } } }, null, 2)),
-      h("p", { class: "muted small" }, "Outils : services, créneaux, rendez-vous (lire, créer, déplacer, annuler, statut), statistiques, blocage de période. Aucun e-mail n'est envoyé aux clients tant que l'assistant n'a pas demandé notify=true.")] : h("p", { class: "muted" }, "Désactivé (MCP_ENABLED=false).")),
+      h("p", { class: "muted small" }, "Outils : services, créneaux, rendez-vous (lire, créer, déplacer, annuler, statut), statistiques, blocage de période. Aucun e-mail n'est envoyé aux clients tant que l'assistant n'a pas demandé notify=true.")] : h("p", { class: "muted" }, "Désactivé sur cette instance. Activez-le dans la carte « Réglages des intégrations » ci-dessous (section « Serveur MCP »).")),
     h("div", { class: "card" }, h("div", { class: "bar" }, h("h2", {}, "Webhooks"), wh.enabled ? h("button", { on: { click: webhookEditor } }, "+ Ajouter") : null),
       wh.enabled ? (wh.items.length ? h("table", {}, h("tbody", {}, wh.items.map((w) => h("tr", {}, h("td", {}, w.url, h("div", { class: "muted small" }, w.events, w.failures ? ` · ${w.failures} échec(s)` : "")), h("td", { class: "right" }, h("button", { class: "link", "aria-label": "Tester le webhook " + w.url, on: { click: () => run(async () => { await api("POST", `/api/admin/webhooks/${w.id}/test`, {}); toast("Événement de test en file."); }) } }, "Tester"), " ", h("button", { class: "link", "aria-label": "Supprimer le webhook " + w.url, on: { click: () => run(async () => { await api("DELETE", "/api/admin/webhooks/" + w.id); integrationsPage(el); }) } }, "Supprimer")))))) : h("p", { class: "muted" }, "Aucun webhook."))
-        : h("p", { class: "muted" }, "Désactivés sur cette instance. Définissez WEBHOOKS_ENABLED=true pour les autoriser. Les cibles privées (réseau local) sont refusées sauf ALLOW_PRIVATE_WEBHOOKS=true.")),
+        : h("p", { class: "muted" }, "Désactivés sur cette instance. Activez-les dans la carte « Réglages des intégrations » ci-dessous (section « Webhooks sortants »). Les cibles privées (réseau local) sont refusées tant que « Autoriser les adresses privées » n'est pas coché dans cette carte.")),
     h("section", { class: "card", id: "integ-card", "aria-labelledby": "integ-h" }));
   integCard($("#integ-card", el));
 }
@@ -1017,7 +1017,7 @@ function tokenEditor() {
   } catch (e) { toast(e.message, true); return false; } } }]);
 }
 function webhookEditor() {
-  const f = h("form", { on: { submit: (e) => e.preventDefault() } }, field("URL (https)", inp("url", "", { type: "url", required: true })), h("p", { class: "muted small" }, "Tous les événements : booking.created, booking.cancelled, booking.moved, booking.status."));
+  const f = h("form", { on: { submit: (e) => e.preventDefault() } }, field("URL (https)", inp("url", "", { type: "url", required: true })), h("p", { class: "muted small" }, "Tous les événements : booking.created, booking.cancelled, booking.moved, booking.status, booking.paid, waitlist.joined, waitlist.offered, waitlist.expired, waitlist.converted."));
   modal("Nouveau webhook", f, [{ label: "Créer", class: "primary", run: async () => { try { const r = await api("POST", "/api/admin/webhooks", { url: f.url.value }); modal("Secret de signature", h("div", {}, notice("Affiché une seule fois.", "ok"), h("pre", { class: "mono" }, r.secret), h("p", { class: "small muted" }, r.note))).addEventListener("close", () => shell()); } catch (e) { toast(e.message, true); return false; } } }]);
 }
 
