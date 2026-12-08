@@ -1,0 +1,7 @@
+# Images du guide : nom | ce qu'elle doit montrer
+# Chemin utilisé dans les pages : ../img/NOM.png depuis docs/guide/, ../../img/NOM.png depuis docs/guide/en/ (dossier docs/img/).
+# Données fictives uniquement (example.org).
+setup-owner.png | Écran « Bienvenue sur Rdvisio » avec les champs de création du propriétaire, dont « Code d'installation »
+service-editor.png | Éditeur de service ouvert, sections Général et Horaires et places dépliées
+booking-calendar.png | Page de réservation : calendrier mensuel avec jours en couleur et liste des heures
+manage-booking.png | Page de gestion d'un rendez-vous avec les boutons Déplacer et Annuler
