@@ -5,8 +5,55 @@ const WD = ["Dimanche", "Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Same
 const WD_ORDER = [1, 2, 3, 4, 5, 6, 0];
 const ROLE = { owner: "Propriétaire", admin: "Administrateur", staff: "Équipe" };
 const isAdmin = () => ME && ["owner", "admin"].includes(ME.role);
-const run = async (fn) => { try { return await fn(); } catch (e) { if (e.status === 401) return boot(); toast(e.message, true); } };
-const field = (label, input, hint) => h("div", {}, h("label", {}, label), input, hint ? h("div", { class: "muted small" }, hint) : null);
+let SESSION_MSG = null;
+/* Un 401 n'est une « session expirée » que pour un appel authentifié (ME connu) : l'échec d'une connexion est géré par l'écran de connexion. */
+const run = async (fn) => { try { return await fn(); } catch (e) { if (e.status === 401 && ME) { ME = null; SESSION_MSG = "Votre session a expiré. Reconnectez-vous."; return boot(); } toast(e.message, true); } };
+let _uid = 0;
+const uid = (p = "f") => p + ++_uid;
+const ctrlOf = (n) => (n.matches && n.matches("input,select,textarea") ? n : n.querySelector("input:not([type=hidden]),select,textarea"));
+/* Champ étiqueté : le <label> est lié au contrôle par for/id (id généré), l'aide par aria-describedby. */
+const field = (label, input, hint) => {
+  const c = ctrlOf(input) || input, id = c.id || (c.id = uid());
+  const ids = (c.getAttribute("aria-describedby") || "").split(" ").filter(Boolean);
+  const hid = hint ? id + "-h" : null; if (hid) ids.push(hid);
+  if (ids.length) c.setAttribute("aria-describedby", ids.join(" "));
+  return h("div", {}, h("label", { for: id }, label), input, hint ? h("div", { class: "muted small", id: hid }, hint) : null);
+};
+/* Intitulé d'un groupe de contrôles (pas un <label> : il ne désigne aucun champ unique). */
+const lbl = (text, id) => h("div", { class: "lbl", id }, text);
+/* Les messages passent dans la fenêtre modale ouverte (couche supérieure), sinon elle les masquerait ; ils reviennent dans la page à sa fermeture. */
+window.toast = function (msg, bad) {
+  const dlg = [...document.querySelectorAll("dialog[open]")].pop();
+  const el = h("div", { class: "toast" + (bad ? " bad" : ""), role: bad ? "alert" : "status" }, msg);
+  (dlg || document.body).append(el);
+  if (dlg) dlg.addEventListener("close", () => { if (el.isConnected) document.body.append(el); }, { once: true });
+  setTimeout(() => el.remove(), bad ? 9000 : 3800);
+};
+/* Confirmation du produit (remplace confirm()) : le texte nomme l'élément et la conséquence ; « Annuler » a le focus par défaut. */
+function confirmBox(title, text, ok = "Confirmer", danger = true) {
+  return new Promise((resolve) => {
+    let yes = false; const tid = uid("dlg"), pid = uid("dlgp");
+    const d = h("dialog", { class: "confirm", "aria-labelledby": tid, "aria-describedby": pid }, h("h2", { id: tid }, title), h("p", { id: pid }, text),
+      h("div", { class: "row fit", style: "margin-top:16px;justify-content:flex-end" }, h("button", { type: "button", autofocus: true, on: { click: () => d.close() } }, "Annuler"), h("button", { type: "button", class: danger ? "danger" : "primary", on: { click: () => { yes = true; d.close(); } } }, ok)));
+    d.addEventListener("close", () => { d.remove(); resolve(yes); });
+    document.body.append(d); d.showModal();
+  });
+}
+const ths = (heads) => heads.map((x) => h("th", { scope: "col" }, x || h("span", { class: "sr-only" }, "Actions")));
+const cap = (text) => h("caption", { class: "sr-only" }, text);
+/* Contraste de la couleur de marque (WCAG) : texte clair ou sombre calculé sur la marque, et lien (« --brand-ink », 82 % marque + noir) sur fond blanc. */
+function contrastInfo(hex) {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex || ""); if (!m) return null;
+  const lin = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+  const lum = (r, g, b) => 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+  const ratio = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  const n = parseInt(m[1], 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255, L = lum(r, g, b);
+  const light = ratio(L, 1), dark = ratio(L, lum(17, 17, 17));
+  const text = light >= dark ? "clair" : "sombre", textRatio = Math.max(light, dark);
+  const inkRatio = ratio(lum(r * 0.82, g * 0.82, b * 0.82), 1);
+  return { text, textRatio, inkRatio, ok: textRatio >= 4.5 && inkRatio >= 4.5 };
+}
+const fr1 = (x) => (Math.floor(x * 10) / 10).toFixed(1).replace(".", ",");
 const inp = (name, v = "", o = {}) => h("input", { name, value: v ?? "", ...o });
 
 /* Champ « nouveau mot de passe » : indicateur de robustesse, générateur, copier, afficher/masquer. Le mot de passe ne vit que dans le champ. */
@@ -38,7 +85,8 @@ function pwField(label, input, hint) {
 const sel = (name, opts, v) => h("select", { name }, opts.map(([val, lab]) => h("option", { value: val, selected: String(val) === String(v) }, lab)));
 const chk = (name, v, label) => h("label", { style: "font-weight:400;display:flex;align-items:center" }, h("input", { type: "checkbox", name, checked: !!v }), label);
 function modal(title, body, actions = []) {
-  const d = h("dialog", {}, h("h2", {}, title), body, h("div", { class: "row fit", style: "margin-top:16px;justify-content:flex-end" }, actions.map((a) => h("button", { class: a.class || "", on: { click: async (e) => { const r = await a.run(d, e); if (r !== false) d.close(); } } }, a.label)), h("button", { on: { click: () => d.close() } }, "Fermer")));
+  const hid = uid("dlg");
+  const d = h("dialog", { "aria-labelledby": hid }, h("h2", { id: hid }, title), body, h("div", { class: "row fit", style: "margin-top:16px;justify-content:flex-end" }, actions.map((a) => h("button", { type: "button", class: a.class || "", on: { click: async (e) => { const r = await a.run(d, e); if (r !== false) d.close(); } } }, a.label)), h("button", { type: "button", "aria-label": "Fermer la fenêtre : " + title, on: { click: () => d.close() } }, "Fermer")));
   d.addEventListener("close", () => d.remove());
   document.body.append(d); d.showModal(); return d;
 }
@@ -79,29 +127,41 @@ async function boot() {
   if (link) { const pend = await api("GET", "/api/admin/sso/pending-link"); if (pend.pending) return linkScreen(cfg, pend.pending); }
   loginScreen(cfg);
 }
+/* Soumission d'un formulaire de connexion : l'erreur s'affiche dans un role=alert au-dessus du bouton, l'e-mail est conservé, le champ fautif reçoit le focus. */
+function authSubmit(f, errBox, call, keepPw) {
+  const btn = f.querySelector("button[type=submit]"), pw = f.querySelector("[name=password]"), totp = f.querySelector("[name=totp]"), tw = f.querySelector(".totp");
+  return async (e) => {
+    e.preventDefault(); mount(errBox); btn.disabled = true;
+    try { const r = await call(fd(f)); setCsrf(r.csrf); history.replaceState({}, "", "/admin"); boot(); }
+    catch (er) {
+      btn.disabled = false;
+      if (er.data && er.data.totp_required && tw) { tw.classList.remove("hidden"); mount(errBox, h("div", { class: "notice warn" }, icon("alert"), "Saisissez votre code à deux facteurs.")); totp.focus(); return; }
+      mount(errBox, h("div", { class: "notice err" }, icon("alert"), er.message));
+      const target = tw && !tw.classList.contains("hidden") ? totp : pw;
+      if (target === pw && !keepPw) pw.value = "";
+      const ids = (target.getAttribute("aria-describedby") || "").split(" ").filter((x) => x && x !== "login-err"); ids.push("login-err");
+      target.setAttribute("aria-invalid", "true"); target.setAttribute("aria-describedby", ids.join(" ")); target.focus();
+      target.addEventListener("input", () => target.removeAttribute("aria-invalid"), { once: true });
+    }
+  };
+}
 function linkScreen(cfg, pend) {
-  const f = h("form", { on: { submit: (e) => { e.preventDefault(); run(async () => {
-    try { const r = await api("POST", "/api/admin/sso/link", fd(f)); setCsrf(r.csrf); history.replaceState({}, "", "/admin"); toast("Compte rattaché."); boot(); }
-    catch (er) { if (er.data && er.data.totp_required) { f.querySelector(".totp").classList.remove("hidden"); f.querySelector("[name=totp]").focus(); toast("Saisissez votre code à deux facteurs."); } else throw er; }
-  }); } } },
+  const errBox = h("div", { id: "login-err", role: "alert" });
+  const f = h("form", { on: { submit: (e) => submit(e) } },
     h("div", { class: "login-head" }, h("img", { src: "/static/logo.svg", alt: "", class: "logo" }), h("h1", {}, "Rattacher votre compte"),
       h("p", { class: "muted" }, `Un compte local existe déjà pour ${pend.email}. Confirmez qu'il est à vous avec son mot de passe : la connexion ${pend.provider === "google" ? "Google" : "SSO"} sera ensuite reliée à ce compte.`)),
     field("Mot de passe du compte local", inp("password", "", { type: "password", required: true, autocomplete: "current-password" })),
     h("div", { class: "totp hidden" }, field("Code à deux facteurs", inp("totp", "", { inputMode: "numeric", autocomplete: "one-time-code", maxLength: 8 }))),
-    h("div", { class: "mt" }, h("button", { class: "primary big", type: "submit" }, "Rattacher et se connecter")),
+    errBox, h("div", { class: "mt" }, h("button", { class: "primary big", type: "submit" }, "Rattacher et se connecter")),
     h("p", { class: "muted small mt" }, h("a", { href: "/admin" }, "Annuler")));
-  mount(root, h("main", { class: "card login" }, f));
+  const submit = authSubmit(f, errBox, (d) => api("POST", "/api/admin/sso/link", d), true);
+  mount(root, h("main", { class: "card login", id: "main" }, f));
 }
 function loginScreen(cfg) {
   const err = new URLSearchParams(location.search).get("auth_error");
   const setup = cfg.needs_setup;
-  const f = h("form", { on: { submit: (e) => { e.preventDefault(); run(async () => {
-    const d = fd(f);
-    try {
-      const r = setup ? await api("POST", "/api/admin/setup", d) : await api("POST", "/api/admin/login", d);
-      setCsrf(r.csrf); history.replaceState({}, "", "/admin"); boot();
-    } catch (er) { if (er.data && er.data.totp_required) { f.querySelector(".totp").classList.remove("hidden"); f.querySelector("[name=totp]").focus(); toast("Saisissez votre code à deux facteurs."); } else throw er; }
-  }); } } },
+  const errBox = h("div", { id: "login-err", role: "alert" });
+  const f = h("form", { on: { submit: (e) => submit(e) } },
     h("div", { class: "login-head" }, h("img", { src: (!setup && cfg.logo_url) || "/static/logo.svg", alt: "", class: "logo" }), h("h1", {}, setup ? "Bienvenue sur Rdvisio" : cfg.name), h("p", { class: "muted" }, setup ? "Créez le compte propriétaire. Il pourra ensuite ajouter son équipe." : "Connectez-vous pour gérer vos rendez-vous.")),
     err ? notice((Object.hasOwn(AUTH_ERRORS, err) && AUTH_ERRORS[err]) || "Échec de la connexion.", "err") : null,
     !setup && cfg.auth.providers.length ? [providerRow(cfg.auth.providers), h("div", { class: "or" }, h("span", {}, "ou avec un mot de passe"))] : null,
@@ -109,15 +169,17 @@ function loginScreen(cfg) {
     field("E-mail", inp("email", "", { type: "email", required: true, autocomplete: "username" })),
     (setup ? pwField : field)("Mot de passe", inp("password", "", { type: "password", required: true, autocomplete: setup ? "new-password" : "current-password", minLength: setup ? 12 : 1 }), setup ? "12 caractères minimum, lettres et chiffres." : null),
     !setup ? h("div", { class: "totp hidden" }, field("Code à deux facteurs", inp("totp", "", { inputMode: "numeric", autocomplete: "one-time-code", maxLength: 8 }))) : null,
-    h("div", { class: "mt" }, h("button", { class: "primary big", type: "submit" }, setup ? "Créer le compte" : "Se connecter")));
-  mount(root, h("main", { class: "card login" }, f));
+    errBox, h("div", { class: "mt" }, h("button", { class: "primary big", type: "submit" }, setup ? "Créer le compte" : "Se connecter")));
+  const submit = authSubmit(f, errBox, (d) => (setup ? api("POST", "/api/admin/setup", d) : api("POST", "/api/admin/login", d)), setup);
+  mount(root, h("main", { class: "card login", id: "main" }, f));
+  if (SESSION_MSG && !setup) { mount(errBox, h("div", { class: "notice warn" }, icon("alert"), SESSION_MSG)); SESSION_MSG = null; }
   if (!setup && !cfg.auth.local) f.querySelectorAll("input,button[type=submit]").forEach((x) => x.disabled = true);
 }
 
 /* ---------- coque ---------- */
 const PAGES = [
   ["dashboard", "Tableau de bord", dashboard, false, "grid"], ["agenda", "Agenda", agendaPage, false, "calendar"], ["bookings", "Rendez-vous", bookingsPage, false, "list"], ["waitlist", "Liste d'attente", waitlistPage, false, "users"], ["services", "Services", servicesPage, true, "layers"], ["resources", "Agendas et horaires", resourcesPage, true, "clock"],
-  ["settings", "Personnalisation", settingsPage, true, "sparkles"], ["email", "Courriels (SMTP)", emailPage, true, "mail"], ["mailtpl", "Modèles de courriels", mailtplPage, true, "pencil"], ["sms", "Messages courts (SMS)", smsPage, true, "phone"], ["access", "Accès (SSO)", accessPage, true, "key"], ["team", "Équipe", teamPage, true, "users"], ["integrations", "Intégrations", integrationsPage, true, "plug"], ["audit", "Journal d'audit", auditPage, true, "shield"], ["privacy", "Données personnelles", privacyPage, true, "shield"], ["account", "Mon compte", accountPage, false, "user"], ["about", "À propos", aboutPage, true, "info"],
+  ["settings", "Apparence", settingsPage, true, "sparkles"], ["email", "Courriels (SMTP)", emailPage, true, "mail"], ["mailtpl", "Modèles de courriels", mailtplPage, true, "pencil"], ["sms", "Messages courts (SMS)", smsPage, true, "phone"], ["access", "Accès (SSO)", accessPage, true, "key"], ["team", "Équipe", teamPage, true, "users"], ["integrations", "Intégrations", integrationsPage, true, "plug"], ["audit", "Journal d'audit", auditPage, true, "shield"], ["privacy", "Données personnelles", privacyPage, true, "shield"], ["account", "Mon compte", accountPage, false, "user"], ["about", "À propos", aboutPage, true, "info"],
 ];
 /* Menu : groupes. "flat" = entrées directes ; "tabs" = une entrée qui ouvre une page à sous-onglets ; sinon groupe dépliable. */
 const MENU = [
@@ -161,15 +223,18 @@ function sideMenu(cur) {
 async function shell() {
   const page = (location.hash.slice(1) || "dashboard").split("?")[0];
   const cur = PAGES.find((p) => p[0] === page && (!p[3] || isAdmin())) || PAGES[0];
-  const content = h("div", { class: "content" });
+  const content = h("main", { class: "content", id: "main", tabindex: "-1" });
+  const skip = h("a", { class: "skip", href: "#main", on: { click: (e) => { e.preventDefault(); content.focus(); } } }, "Aller au contenu");
+  const nav = h("nav", { class: "side", "aria-label": "Navigation" });
+  const toggle = h("button", { type: "button", class: "navtoggle", "aria-expanded": "false", "aria-controls": "navbody", on: { click: () => { const o = toggle.getAttribute("aria-expanded") !== "true"; toggle.setAttribute("aria-expanded", String(o)); nav.classList.toggle("open", o); } } }, icon("list"), h("span", {}, "Menu : " + cur[1]), icon("right"));
+  nav.addEventListener("keydown", (e) => { if (e.key === "Escape" && nav.classList.contains("open")) { toggle.setAttribute("aria-expanded", "false"); nav.classList.remove("open"); toggle.focus(); } });
   document.title = `${cur[1]} — ${APPINFO.name}`;
-  mount(root, h("div", { class: "app" },
-    h("nav", { class: "side", "aria-label": "Navigation" }, h("div", { class: "brandrow" }, h("img", { src: "/static/logo.svg", alt: "" }), h("div", {}, h("b", {}, APPINFO.name), h("span", {}, "Administration"))),
-      sideMenu(cur[0]),
-      h("div", { class: "sep" }), h("a", { class: "nav", href: "/book", target: "_blank", rel: "noopener" }, icon("external"), h("span", {}, "Page de réservation")),
+  nav.append(toggle, h("div", { class: "brandrow" }, h("img", { src: "/static/logo.svg", alt: "" }), h("div", {}, h("b", {}, APPINFO.name), h("span", {}, "Administration"))),
+    h("div", { class: "navbody", id: "navbody" }, sideMenu(cur[0]),
+      h("div", { class: "sep" }), h("a", { class: "nav", href: "/book", target: "_blank", rel: "noopener" }, icon("external"), h("span", {}, "Page de réservation", h("span", { class: "sr-only" }, " (s'ouvre dans un nouvel onglet)"))),
       h("div", { class: "acct" }, navLink("account", cur[0])),
-      h("div", { class: "who" }, h("b", {}, ME.name), h("div", { class: "muted" }, ROLE[ME.role]), h("button", { class: "link", style: "padding:6px 0 0", on: { click: logout } }, icon("logout"), "Se déconnecter"))), content));
-  const navEl = root.querySelector("nav.side"), curLink = navEl && navEl.querySelector("[aria-current=page]"); if (curLink && navEl.scrollWidth > navEl.clientWidth) navEl.scrollLeft = Math.max(0, curLink.offsetLeft - 60); // barre horizontale (mobile)
+      h("div", { class: "who" }, h("b", {}, ME.name), h("div", { class: "muted" }, ROLE[ME.role]), h("button", { type: "button", class: "link", style: "padding:6px 0 0", on: { click: logout } }, icon("logout"), "Se déconnecter"))));
+  mount(root, skip, h("div", { class: "app" }, nav, content));
   [SERVICES, RESOURCES] = await Promise.all([api("GET", "/api/admin/services").then((r) => r.items), api("GET", "/api/admin/resources").then((r) => r.items)]);
   SETTINGS = (await api("GET", "/api/admin/settings")).settings;
   const grp = MENU.find((g) => g.tabs && g.tabs.includes(cur[0]));
@@ -178,13 +243,14 @@ async function shell() {
   await run(() => cur[2](target, new URLSearchParams(location.hash.split("?")[1] || "")));
   if (isAdmin() && SETTINGS.update_check && cur[0] !== "about") run(() => updateBanner(content));
 }
-async function logout() { await run(async () => { await api("POST", "/api/admin/logout", {}); ME = null; setCsrf(null); boot(); }); }
-window.addEventListener("hashchange", () => ME && shell());
+async function logout() { await run(async () => { try { await api("POST", "/api/admin/logout", {}); } catch (e) { if (e.status !== 401) throw e; } ME = null; setCsrf(null); boot(); }); }
+/* Changement d'adresse (lien, bouton Précédent) : une fenêtre ouverte ne doit pas rester au-dessus de la nouvelle page. */
+window.addEventListener("hashchange", async () => { if (!ME) return; document.querySelectorAll("dialog[open]").forEach((d) => d.close()); await shell(); const m = $("main.content"); if (m) m.focus({ preventScroll: true }); });
 const pageHead = (title, sub, ...actions) => h("div", { class: "bar" }, h("div", { class: "pagehead", style: "margin:0" }, h("h1", {}, title), sub ? h("p", {}, sub) : null), actions.length ? h("div", { class: "row fit" }, actions) : null);
 
 /* ---------- tableau de bord ---------- */
 const itemRow = (b) => h("div", { class: "item" }, h("div", { class: "t" }, h("b", {}, fmtTime(b.start)), h("span", {}, fmtShortDay(b.start))), h("div", { class: "w" }, h("b", {}, b.name), h("span", { class: "muted small" }, b.service.name)),
-  b.visio_url ? h("span", { class: "badge done", title: "Visioconférence" }, icon("video")) : null, h("button", { class: "ghost", "aria-label": "Détails", on: { click: () => bookingDetail(b.id) } }, icon("right")));
+  b.visio_url ? h("span", { class: "badge done", title: "Visioconférence" }, icon("video")) : null, h("button", { class: "ghost", "aria-label": `Détails du rendez-vous de ${b.name}, ${fmtShortDay(b.start)} ${fmtTime(b.start)}`, on: { click: () => bookingDetail(b.id) } }, icon("right")));
 async function dashboard(el) {
   const d = await api("GET", "/api/admin/dashboard");
   d.busy_stale = 0; if (SETTINGS.busy_enabled && isAdmin()) { try { d.busy_stale = (await api("GET", "/api/admin/busy")).stale; } catch {} }
@@ -198,8 +264,8 @@ async function dashboard(el) {
     h("div", { class: "stats" }, [["calendar", "À venir (30 jours)", n.confirmed], ["check", "Réalisés (30 jours)", s.done + s.confirmed], ["ban", "Annulés (30 jours)", s.cancelled], ["trend", "Taux d'absence", Math.round(s.noshow_rate * 100) + " %"]].map(([ic, l, v]) => h("div", { class: "stat" }, h("div", { class: "ic" }, icon(ic)), h("span", { class: "l" }, l), h("b", {}, v)))),
     h("div", { class: "cols" },
       h("div", {}, h("div", { class: "card" }, h("h2", {}, "Aujourd'hui"), d.today.length ? d.today.map(itemRow) : h("div", { class: "empty" }, icon("calendar"), h("span", {}, "Rien de prévu aujourd'hui."))),
-        h("div", { class: "card" }, h("h2", {}, "Prochains rendez-vous"), d.upcoming.length ? d.upcoming.map(itemRow) : h("div", { class: "empty" }, icon("inbox"), h("span", {}, "Aucun rendez-vous à venir. Partagez votre lien de réservation !"), h("a", { class: "btn", href: "/book", target: "_blank" }, icon("external"), "Ouvrir ma page")))),
-      h("div", {}, h("div", { class: "card" }, h("h2", {}, "Charge des 30 prochains jours"), h("div", { class: "bars" }, WD_ORDER.map((i) => { const b = h("div", { title: `${WD[i]} : ${n.weekday[i]}` }, h("em", {}, n.weekday[i] || ""), h("span", {}, WD[i].slice(0, 3))); b.style.height = Math.max(4, Math.round(n.weekday[i] / wdMax * 100)) + "%"; return b; }))),
+        h("div", { class: "card" }, h("h2", {}, "Prochains rendez-vous"), d.upcoming.length ? d.upcoming.map(itemRow) : h("div", { class: "empty" }, icon("inbox"), h("span", {}, "Aucun rendez-vous à venir. Partagez votre lien de réservation !"), h("a", { class: "btn", href: "/book", target: "_blank", rel: "noopener" }, icon("external"), "Ouvrir ma page", h("span", { class: "sr-only" }, " (s'ouvre dans un nouvel onglet)"))))),
+      h("div", {}, h("div", { class: "card" }, h("h2", {}, "Charge des 30 prochains jours"), h("div", { class: "bars", role: "img", "aria-label": "Rendez-vous des 30 prochains jours par jour de la semaine : " + WD_ORDER.map((i) => `${WD[i].toLowerCase()} ${n.weekday[i]}`).join(", ") }, WD_ORDER.map((i) => { const b = h("div", { title: `${WD[i]} : ${n.weekday[i]}` }, h("em", {}, n.weekday[i] || ""), h("span", {}, WD[i].slice(0, 3))); b.style.height = Math.max(4, Math.round(n.weekday[i] / wdMax * 100)) + "%"; return b; }))),
         h("div", { class: "card" }, h("h2", {}, "Partager ma page"), h("p", { class: "muted small" }, "Lien à mettre sur votre site, vos réseaux ou votre signature d'e-mail."), h("pre", { class: "mono" }, APPINFO.public_url + "/book"),
           h("button", { on: { click: () => { navigator.clipboard.writeText(APPINFO.public_url + "/book").then(() => toast("Lien copié.")); } } }, icon("copy"), "Copier le lien")))));
 }
@@ -223,9 +289,10 @@ async function agendaPage(el) {
   const openWd = new Set(); for (const r of RESOURCES.filter((x) => x.active && (!AG.res || String(x.id) === AG.res))) for (const a of r.availability) openWd.add(a.weekday);
   const title = `${fmt(from, { day: "numeric", month: "long" })} – ${fmt(to - 1, { day: "numeric", month: "long", year: "numeric" })}`;
   const gutter = h("div", { class: "gutter", style: `height:${height}px` }, Array.from({ length: h1 - h0 }, (_, i) => { const t = h("span", {}, `${pad(h0 + i)}:00`); t.style.top = i * HH + "px"; return i ? t : null; }));
+  const dayLabel = (k) => { const [y, m, d] = k.split("-").map(Number); return fmt(zoned(y, m, d, 12, 0), { weekday: "long", day: "numeric", month: "long" }); };
   const cols = days.map((k) => {
     const [y, m, d] = k.split("-").map(Number), wd = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
-    const col = h("div", { class: "daycol" + (openWd.size && !openWd.has(wd) ? " off" : ""), style: `height:${height}px`, title: "Cliquer pour créer un rendez-vous", on: { click: (e) => { if (e.target !== col && !e.target.classList.contains("hl")) return; const mins = Math.round(((e.offsetY + (e.target === col ? 0 : e.target.offsetTop)) / HH * 60 + h0 * 60) / 30) * 30; newBooking(zoned(y, m, d, Math.floor(mins / 60), mins % 60)); } } });
+    const col = h("div", { class: "daycol" + (openWd.size && !openWd.has(wd) ? " off" : ""), role: "group", "aria-label": dayLabel(k), style: `height:${height}px`, title: "Cliquer pour créer un rendez-vous", on: { click: (e) => { if (e.target !== col && !e.target.classList.contains("hl")) return; const mins = Math.round(((e.offsetY + (e.target === col ? 0 : e.target.offsetTop)) / HH * 60 + h0 * 60) / 30) * 30; newBooking(zoned(y, m, d, Math.floor(mins / 60), mins % 60)); } } });
     for (let i = 1; i < h1 - h0; i++) { const l = h("div", { class: "hl" }); l.style.top = i * HH + "px"; col.append(l); }
     const ds = dayStart(k), evs = items.filter((b) => dayKey(b.start) === k).sort((a, b) => a.start - b.start);
     const lanes = []; // affectation de colonnes aux rendez-vous qui se chevauchent
@@ -233,7 +300,7 @@ async function agendaPage(el) {
     for (const b of evs) {
       const top = (b.start - ds) / 3600000 * HH - h0 * HH, hgt = Math.max(24, (b.end - b.start) / 3600000 * HH - 2);
       const svc = SERVICES.find((x) => x.id === b.service.id), n = lanes.length;
-      const ev = h("button", { class: "ev" + (b.end < Date.now() ? " past" : ""), title: `${b.name} — ${b.service.name}`, on: { click: (e) => { e.stopPropagation(); bookingDetail(b.id); } } }, h("b", {}, `${fmtTime(b.start)} ${b.name}`), hgt > 40 ? b.service.name : null);
+      const ev = h("button", { class: "ev" + (b.end < Date.now() ? " past" : ""), title: `${b.name} — ${b.service.name}`, "aria-label": `${fmtTime(b.start)} ${b.name}, ${b.service.name}, ${dayLabel(k)}, fin ${fmtTime(b.end)}, ${STATUS[b.status] || b.status}`, on: { click: (e) => { e.stopPropagation(); bookingDetail(b.id); } } }, h("b", {}, `${fmtTime(b.start)} ${b.name}`), hgt > 40 ? b.service.name : null);
       ev.style.top = top + "px"; ev.style.height = hgt + "px"; ev.style.setProperty("--c", (svc && svc.color) || "#5b4cf5");
       if (n > 1) { ev.style.left = `calc(${b._l / n * 100}% + 2px)`; ev.style.right = `calc(${(1 - (b._l + 1) / n) * 100}% + 2px)`; }
       col.append(ev);
@@ -241,7 +308,7 @@ async function agendaPage(el) {
     if (k === todayKey() && Date.now() >= ds + h0 * 3600000 && Date.now() <= ds + h1 * 3600000) { const nl = h("div", { class: "nowline" }); nl.style.top = ((Date.now() - ds) / 3600000 * HH - h0 * HH) + "px"; col.append(nl); }
     return col;
   });
-  const head = h("div", { class: "week-head" }, h("div", {}), days.map((k) => { const [y, m, d] = k.split("-").map(Number); const ms = zoned(y, m, d, 12, 0); return h("div", { class: k === todayKey() ? "today" : "" }, fmt(ms, { weekday: "short" }), h("b", {}, d)); }));
+  const head = h("div", { class: "week-head" }, h("div", {}), days.map((k) => { const [y, m, d] = k.split("-").map(Number); const ms = zoned(y, m, d, 12, 0); return h("div", { class: k === todayKey() ? "today" : "", "aria-current": k === todayKey() ? "date" : null }, h("span", { "aria-hidden": "true" }, fmt(ms, { weekday: "short" })), h("b", { "aria-hidden": "true" }, d), h("span", { class: "sr-only" }, dayLabel(k))); }));
   mount(el, pageHead("Agenda", title,
     h("div", { class: "row fit mid" }, RESOURCES.length > 1 ? h("select", { style: "width:auto", "aria-label": "Agenda", on: { change: (e) => { AG.res = e.target.value; agendaPage(el); } } }, h("option", { value: "" }, "Tous les agendas"), RESOURCES.map((r) => h("option", { value: r.id, selected: String(r.id) === AG.res }, r.name))) : null,
       h("button", { "aria-label": "Semaine précédente", on: { click: () => { AG.monday = addDaysKey(AG.monday, -7); agendaPage(el); } } }, icon("left")), h("button", { on: { click: () => { AG.monday = mondayOf(todayKey()); agendaPage(el); } } }, "Aujourd'hui"), h("button", { "aria-label": "Semaine suivante", on: { click: () => { AG.monday = addDaysKey(AG.monday, 7); agendaPage(el); } } }, icon("right")),
@@ -252,20 +319,25 @@ async function agendaPage(el) {
 }
 
 /* ---------- rendez-vous ---------- */
-let BF = { from: null, to: null, status: "confirmed", q: "" };
+let BF = { from: null, to: null, status: "active", q: "", order: null };
+const ACTIVE = ["confirmed", "pending_payment"];
 async function bookingsPage(el) {
   if (!BF.from) { BF.from = todayKey(); BF.to = addDaysKey(todayKey(), 30); }
-  const f = h("form", { class: "row end", on: { submit: (e) => { e.preventDefault(); BF = { ...fd(f) }; bookingsPage(el); } } },
+  const f = h("form", { class: "row end", on: { submit: (e) => { e.preventDefault(); BF = { ...fd(f), order: BF.order }; bookingsPage(el); } } },
     field("Du", inp("from", BF.from, { type: "date" })), field("Au", inp("to", BF.to, { type: "date" })),
-    field("Statut", sel("status", [["", "Tous"], ["confirmed", "Confirmés"], ["pending_payment", "En attente de paiement"], ["done", "Terminés"], ["noshow", "Absents"], ["cancelled", "Annulés"]], BF.status)), field("Recherche", inp("q", BF.q, { placeholder: "Nom, e-mail, référence" })), h("button", { class: "primary" }, "Filtrer"));
+    field("Statut", sel("status", [["active", "Tous les actifs"], ["", "Tous les statuts"], ["confirmed", "Confirmés"], ["pending_payment", "En attente de paiement"], ["done", "Terminés"], ["noshow", "Absents"], ["cancelled", "Annulés"]], BF.status)), field("Recherche", inp("q", BF.q, { placeholder: "Nom, e-mail, référence" })), h("button", { class: "primary" }, "Filtrer"));
   const [fy, fm, fdd] = BF.from.split("-").map(Number), [ty, tm, td] = BF.to.split("-").map(Number);
-  const q = new URLSearchParams({ from: zoned(fy, fm, fdd, 0, 0), to: zoned(ty, tm, td + 1, 0, 0), limit: 500, order: BF.status === "cancelled" || BF.status === "done" ? "desc" : "asc" });
-  if (BF.status) q.set("status", BF.status); if (BF.q) q.set("q", BF.q);
+  const order = BF.order || (BF.status === "cancelled" || BF.status === "done" ? "desc" : "asc");
+  const q = new URLSearchParams({ from: zoned(fy, fm, fdd, 0, 0), to: zoned(ty, tm, td + 1, 0, 0), limit: BF.status === "active" ? 1000 : 500, order });
+  if (BF.status && BF.status !== "active") q.set("status", BF.status); if (BF.q) q.set("q", BF.q);
   const r = await api("GET", "/api/admin/bookings?" + q);
+  const items = BF.status === "active" ? r.items.filter((b) => ACTIVE.includes(b.status)) : r.items;
+  const agendaOf = (b) => (b.resource_ids || []).map((id) => (RESOURCES.find((x) => x.id === id) || {}).name).filter(Boolean).join(", ") || "—";
+  const sortTh = h("th", { scope: "col", "data-label": "Date", "aria-sort": order === "desc" ? "descending" : "ascending" }, h("button", { type: "button", class: "link", "aria-label": "Date : trier du plus " + (order === "desc" ? "ancien au plus récent" : "récent au plus ancien"), on: { click: () => { BF.order = order === "desc" ? "asc" : "desc"; bookingsPage(el); } } }, "Date", h("span", { "aria-hidden": "true" }, order === "desc" ? " ↓" : " ↑")));
   mount(el, h("div", { class: "bar" }, h("h1", {}, "Rendez-vous"), h("div", { class: "row fit" }, h("a", { class: "btn", href: "/api/admin/bookings/export?" + q }, "Exporter (CSV)"), h("button", { class: "primary", on: { click: () => newBooking() } }, "+ Nouveau"))),
-    h("div", { class: "card" }, f), h("div", { class: "card scroll" }, r.items.length ? h("table", {}, h("thead", {}, h("tr", {}, ["Date", "Client", "Service", "Places", "Statut", ""].map((x) => h("th", {}, x)))), h("tbody", {}, r.items.map((b) => h("tr", {},
-      h("td", {}, fmtShortDay(b.start) + " " + fmtTime(b.start)), h("td", {}, b.name, h("div", { class: "muted small" }, b.email)), h("td", {}, b.service.name), h("td", {}, String(b.seats || 1)), h("td", {}, statusBadge(b.status)),
-      h("td", { class: "right" }, h("button", { class: "link", on: { click: () => bookingDetail(b.id) } }, "Détails")))))) : h("p", { class: "muted" }, "Aucun rendez-vous pour ces critères.")));
+    h("div", { class: "card" }, f), h("div", { class: "card scroll" }, items.length ? h("table", {}, cap("Rendez-vous"), h("thead", {}, h("tr", {}, sortTh, ths(["Client", "Service", "Agenda", "Places", "Statut", ""]))), h("tbody", {}, items.map((b) => h("tr", {},
+      h("td", {}, fmtShortDay(b.start) + " " + fmtTime(b.start)), h("td", {}, b.name, h("div", { class: "muted small" }, b.email)), h("td", { class: "lng" }, b.service.name), h("td", { class: "lng" }, agendaOf(b)), h("td", {}, String(b.seats || 1)), h("td", {}, statusBadge(b.status)),
+      h("td", { class: "right" }, h("button", { class: "link", "aria-label": `Détails du rendez-vous de ${b.name}, ${fmtShortDay(b.start)} ${fmtTime(b.start)}`, on: { click: () => bookingDetail(b.id) } }, "Détails")))))) : h("p", { class: "muted" }, "Aucun rendez-vous pour ces critères.")));
 }
 /* ---------- liste d'attente ---------- */
 let WF = { status: "", serviceId: "", date: "" };
@@ -276,13 +348,13 @@ async function waitlistPage(el) {
     field("Statut", sel("status", [["", "Tous"], ...Object.entries(WSTATUS)], WF.status)), h("button", { class: "primary" }, "Filtrer"));
   const q = new URLSearchParams(); for (const k of ["status", "serviceId", "date"]) if (WF[k]) q.set(k, WF[k]);
   const r = await api("GET", "/api/admin/waitlist?" + q);
-  const act = (label, fn, cls) => h("button", { class: cls || "link", on: { click: async () => { try { await fn(); toast("Fait."); waitlistPage(el); } catch (e) { toast(e.message, true); } } } }, label);
+  const act = (label, fn, cls, aria, ask) => h("button", { class: cls || "link", "aria-label": aria, on: { click: async () => { if (ask && !(await confirmBox(ask[0], ask[1], ask[2]))) return; try { await fn(); toast("Fait."); waitlistPage(el); } catch (e) { toast(e.message, true); } } } }, label);
   mount(el, h("div", { class: "bar" }, h("h1", {}, "Liste d'attente"), h("span", { class: "muted small" }, `Mode : ${r.mode === "first" ? `premier inscrit (maintien ${r.hold_hours} h)` : "tous les inscrits"}` + (r.enabled ? "" : " — désactivée")), h("span", { class: "muted small" }, Object.entries(r.counts).map(([k, v]) => `${WSTATUS[k] || k} : ${v}`).join(" · "))),
-    h("div", { class: "card" }, f), h("div", { class: "card scroll" }, r.items.length ? h("table", {}, h("thead", {}, h("tr", {}, ["Jour", "Service", "Personne", "Places", "Statut", "Inscrit le", ""].map((x) => h("th", {}, x)))), h("tbody", {}, r.items.map((w) => h("tr", {},
+    h("div", { class: "card" }, f), h("div", { class: "card scroll" }, r.items.length ? h("table", {}, cap("Liste d'attente"), h("thead", {}, h("tr", {}, ths(["Jour", "Service", "Personne", "Places", "Statut", "Inscrit le", ""]))), h("tbody", {}, r.items.map((w) => h("tr", {},
       h("td", {}, w.date), h("td", {}, w.service || "—", w.provider_name ? h("div", { class: "muted small" }, w.provider_name) : null), h("td", {}, w.name, h("div", { class: "muted small" }, w.email)), h("td", {}, String(w.seats)),
       h("td", {}, h("span", { class: "badge " + w.status }, WSTATUS[w.status] || w.status), w.expires_at ? h("div", { class: "muted small" }, "jusqu'au " + fmtShortDay(w.expires_at) + " " + fmtTime(w.expires_at)) : null),
       h("td", {}, fmtShortDay(w.created_at) + " " + fmtTime(w.created_at)),
-      h("td", { class: "right" }, w.status !== "converted" ? act(w.status === "offered" ? "Renotifier" : "Notifier", () => api("POST", `/api/admin/waitlist/${w.id}/notify`, {})) : null, " ", act("Supprimer", async () => { if (!confirm("Supprimer cette entrée de la liste d'attente ?")) throw new Error("Annulé."); await api("DELETE", "/api/admin/waitlist/" + w.id); }, "link danger")))))) : h("p", { class: "muted" }, "Aucune entrée pour ces critères.")));
+      h("td", { class: "right" }, w.status !== "converted" ? act(w.status === "offered" ? "Renotifier" : "Notifier", () => api("POST", `/api/admin/waitlist/${w.id}/notify`, {}), null, `${w.status === "offered" ? "Renotifier" : "Notifier"} ${w.name} (${w.service || "service"}, ${w.date})`) : null, " ", act("Supprimer", () => api("DELETE", "/api/admin/waitlist/" + w.id), "link danger", `Supprimer l'inscription de ${w.name} (${w.service || "service"}, ${w.date})`, ["Supprimer cette inscription ?", `${w.name} (${w.email}) ne sera plus sur la liste d'attente de ${w.service || "ce service"} pour le ${w.date} et ne sera plus prévenu si une place se libère.`, "Supprimer"])))))) : h("p", { class: "muted" }, "Aucune entrée pour ces critères.")));
 }
 async function bookingDetail(id) {
   const b = await api("GET", "/api/admin/bookings/" + id);
@@ -291,7 +363,7 @@ async function bookingDetail(id) {
   const act = (label, fn, cls) => ({ label, class: cls, run: async () => { try { await fn(); toast("Mis à jour."); again(); } catch (e) { toast(e.message, true); return false; } } });
   const actions = [];
   if (b.status === "confirmed") actions.push(act("Terminé", () => api("PATCH", "/api/admin/bookings/" + id, { status: "done" })), act("Absent", () => api("PATCH", "/api/admin/bookings/" + id, { status: "noshow" })), { label: "Déplacer", run: () => { moveDialog(b); } }, { label: "Annuler le RDV", class: "danger", run: () => { cancelDialog(b); } });
-  else if (b.status === "pending_payment") actions.push({ label: "Marquer comme payé", class: "primary", run: async () => { if (!confirm("Confirmer la réception du paiement ? Le client recevra la confirmation définitive.")) return false; try { await api("POST", `/api/admin/bookings/${id}/paid`, {}); toast("Marqué comme payé : confirmation envoyée."); again(); } catch (e) { toast(e.message, true); return false; } } }, { label: "Déplacer", run: () => { moveDialog(b); } }, { label: "Annuler le RDV", class: "danger", run: () => { cancelDialog(b); } });
+  else if (b.status === "pending_payment") actions.push({ label: "Marquer comme payé", class: "primary", run: async () => { if (!(await confirmBox("Marquer comme payé ?", `Confirmer la réception du paiement de ${b.name} pour « ${b.service.name} » le ${fmtShortDay(b.start)} ${fmtTime(b.start)}. Le client recevra la confirmation définitive.`, "Marquer payé", false))) return false; try { await api("POST", `/api/admin/bookings/${id}/paid`, {}); toast("Marqué comme payé : confirmation envoyée."); again(); } catch (e) { toast(e.message, true); return false; } } }, { label: "Déplacer", run: () => { moveDialog(b); } }, { label: "Annuler le RDV", class: "danger", run: () => { cancelDialog(b); } });
   else if (b.status !== "cancelled") actions.push(act("Rétablir", () => api("PATCH", "/api/admin/bookings/" + id, { status: "confirmed" })));
   const notes = h("textarea", { name: "notes" }, b.notes);
   actions.push(act("Enregistrer les notes", () => api("PATCH", "/api/admin/bookings/" + id, { notes: notes.value })));
@@ -325,19 +397,19 @@ async function newBooking(prefill) {
 /* ---------- services ---------- */
 async function servicesPage(el) {
   mount(el, h("div", { class: "bar" }, h("h1", {}, "Services"), h("button", { class: "primary", on: { click: () => serviceEditor() } }, "+ Nouveau service")),
-    h("div", { class: "card scroll" }, SERVICES.length ? h("table", {}, h("thead", {}, h("tr", {}, ["Service", "Durée", "Prix", "Lieu", "Places", "Statut", ""].map((x) => h("th", {}, x)))), h("tbody", {}, SERVICES.map((s) => h("tr", {},
+    h("div", { class: "card scroll" }, SERVICES.length ? h("table", {}, cap("Services"), h("thead", {}, h("tr", {}, ths(["Service", "Durée", "Prix", "Lieu", "Places", "Statut", ""]))), h("tbody", {}, SERVICES.map((s) => h("tr", {},
       h("td", {}, h("strong", {}, s.name), h("div", { class: "muted small" }, "/book/" + s.slug)), h("td", {}, s.duration_min + " min"), h("td", {}, money(s.price_cents, s.currency)), h("td", {}, LOC[s.location] + (s.visio_mode !== "none" ? " · " + s.visio_mode : "")), h("td", {}, s.capacity),
-      h("td", {}, h("span", { class: "badge " + (s.active ? "confirmed" : "cancelled") }, s.active ? "Actif" : "Archivé")), h("td", { class: "right" }, h("button", { class: "link", on: { click: () => serviceEditor(s) } }, "Modifier")))))) : h("p", { class: "muted" }, "Aucun service.")));
+      h("td", {}, h("span", { class: "badge " + (s.active ? "confirmed" : "cancelled") }, s.active ? "Actif" : "Archivé")), h("td", { class: "right" }, h("button", { class: "link", "aria-label": "Modifier le service " + s.name, on: { click: () => serviceEditor(s) } }, "Modifier")))))) : h("p", { class: "muted" }, "Aucun service.")));
 }
 async function serviceEditor(s = null) {
   let G = null; try { G = (await api("GET", "/api/admin/settings")).settings; } catch {}
   const n = !s; s = s || { name: "", description: "", duration_min: 30, buffer_before: 0, buffer_after: 0, price_cents: 0, currency: "EUR", location: "onsite", location_detail: "", visio_mode: "none", visio_url: "", capacity: 1, max_seats: 1, require_all_resources: false, client_choice: false, min_notice_min: 120, max_days_ahead: 60, step_min: 0, active: true, require_phone: false, color: "#5b4cf5", questions: [], resource_ids: [], payment_url: "", payment_note: "", deposit_cents: 0 };
   const qBox = h("div", {}); let qs = JSON.parse(JSON.stringify(s.questions));
-  const drawQ = () => mount(qBox, qs.map((q, i) => h("div", { class: "row", style: "margin-bottom:6px" }, h("input", { value: q.label, placeholder: "Question", on: { input: (e) => q.label = e.target.value } }),
-    h("select", { on: { change: (e) => { q.type = e.target.value; drawQ(); } } }, [["text", "Texte court"], ["textarea", "Texte long"], ["select", "Liste"]].map(([v, l]) => h("option", { value: v, selected: q.type === v }, l))),
-    q.type === "select" ? h("input", { value: (q.options || []).join(", "), placeholder: "Choix, séparés par des virgules", on: { input: (e) => q.options = e.target.value.split(",").map((x) => x.trim()).filter(Boolean) } }) : null,
-    h("label", { style: "font-weight:400;flex:0 0 auto" }, h("input", { type: "checkbox", checked: !!q.required, on: { change: (e) => q.required = e.target.checked } }), "Requise"), h("button", { class: "link", on: { click: () => { qs.splice(i, 1); drawQ(); } } }, "Retirer"))),
-    h("button", { type: "button", on: { click: () => { qs.push({ label: "", type: "text", required: false }); drawQ(); } } }, "+ Ajouter une question"));
+  const drawQ = (focusIdx) => { mount(qBox, qs.map((q, i) => h("div", { class: "row", style: "margin-bottom:6px" }, h("input", { value: q.label, placeholder: "Question", "aria-label": `Question ${i + 1}`, on: { input: (e) => q.label = e.target.value } }),
+    h("select", { "aria-label": `Type de la question ${i + 1}`, on: { change: (e) => { q.type = e.target.value; drawQ(); } } }, [["text", "Texte court"], ["textarea", "Texte long"], ["select", "Liste"]].map(([v, l]) => h("option", { value: v, selected: q.type === v }, l))),
+    q.type === "select" ? h("input", { value: (q.options || []).join(", "), placeholder: "Choix, séparés par des virgules", "aria-label": `Choix de la question ${i + 1}, séparés par des virgules`, on: { input: (e) => q.options = e.target.value.split(",").map((x) => x.trim()).filter(Boolean) } }) : null,
+    h("label", { style: "font-weight:400;flex:0 0 auto" }, h("input", { type: "checkbox", checked: !!q.required, on: { change: (e) => q.required = e.target.checked } }), "Requise"), h("button", { type: "button", class: "link", "aria-label": `Retirer la question ${i + 1}`, on: { click: () => { qs.splice(i, 1); drawQ(); } } }, "Retirer"))),
+    h("button", { type: "button", on: { click: () => { qs.push({ label: "", type: "text", required: false }); drawQ(qs.length - 1); } } }, "+ Ajouter une question")); if (focusIdx !== undefined) { const x = qBox.querySelectorAll("input[aria-label^='Question ']")[focusIdx]; if (x) x.focus(); } };
   drawQ();
   const f = h("form", { on: { submit: (e) => e.preventDefault() } }, field("Nom du service", inp("name", s.name, { required: true, maxLength: 100 })), field("Description", h("textarea", { name: "description" }, s.description)),
     h("div", { class: "row" }, field("Durée (min)", inp("duration_min", s.duration_min, { type: "number", min: 5, max: 720 })), field("Marge avant (min)", inp("buffer_before", s.buffer_before, { type: "number", min: 0 })), field("Marge après (min)", inp("buffer_after", s.buffer_after, { type: "number", min: 0 }))),
@@ -346,7 +418,7 @@ async function serviceEditor(s = null) {
     h("div", { class: "row" }, field("Visioconférence", sel("visio_mode", [["none", "Aucune"], ["jitsi", "Salle Jitsi générée automatiquement"], ["link", "Lien fixe (Zoom, Meet, Teams…)"]], s.visio_mode)), field("Lien fixe (https)", inp("visio_url", s.visio_url, { type: "url" }))),
     h("div", { class: "row" }, field("Délai minimal (min)", inp("min_notice_min", s.min_notice_min, { type: "number", min: 0 }), "Utilisé si le champ « Prévenance » ci-dessous est vide."), field("Réservable jusqu'à (jours)", inp("max_days_ahead", s.max_days_ahead, { type: "number", min: 1 })), field("Pas des créneaux (min)", inp("step_min", s.step_min, { type: "number", min: 0 }), "0 = durée du service")),
     h("h3", {}, "Paiement par lien externe"), h("p", { class: "muted small" }, "Actif seulement si « Paiement par lien externe » est activé dans les réglages. L'application ne contient aucun code de fournisseur : collez ici le lien (Stripe, Mollie, PayPal, page de virement…)."),
-    SETTINGS.payment_enabled ? null : h("div", { class: "notice warn" }, icon("alert"), "Le paiement par lien est désactivé pour l'instant : ces champs ne servent pas tant qu'il n'est pas activé dans ", h("a", { href: "#settings" }, "Personnalisation › Paiement par lien externe"), "."),
+    SETTINGS.payment_enabled ? null : h("div", { class: "notice warn" }, icon("alert"), "Le paiement par lien est désactivé pour l'instant : ces champs ne servent pas tant qu'il n'est pas activé dans ", h("a", { href: "#settings" }, "Apparence › Paiement par lien externe"), "."),
     h("div", { class: "row" }, field("Lien de paiement (https ; vide = pas de paiement)", inp("payment_url", s.payment_url || "", { type: "url", placeholder: "https://…" })), field("Acompte (en centimes)", inp("deposit_cents", s.deposit_cents || 0, { type: "number", min: 0 }), "0 = prix complet. Informatif : montré au client, jamais contrôlé.")),
     field("Instruction affichée au client", h("textarea", { name: "payment_note", maxLength: 1000, placeholder: "Texte par défaut si vide" }, s.payment_note || "")),
     h("h3", {}, "Politiques propres à ce service"), h("p", { class: "muted small" }, "Laissez vide pour appliquer le réglage global" + (G ? ` (annulation : ${G.cancel_limit_hours ? G.cancel_limit_hours + " h" : "aucune limite"} ; rappels : ${G.reminders.join(", ") || "aucun"} h)` : "") + "."),
@@ -370,7 +442,7 @@ async function serviceEditor(s = null) {
     try { await api(n ? "POST" : "PATCH", n ? "/api/admin/services" : "/api/admin/services/" + s.id, body); toast("Enregistré."); shell(); } catch (e) { toast(e.message, true); return false; }
   };
   const acts = [{ label: "Enregistrer", class: "primary", run: save }];
-  if (!n) acts.push({ label: "Supprimer / archiver", class: "danger", run: async () => { if (!confirm("Supprimer ce service ? S'il a des rendez-vous, il sera archivé.")) return false; try { const r = await api("DELETE", "/api/admin/services/" + s.id); toast(r.archived ? "Archivé." : "Supprimé."); shell(); } catch (e) { toast(e.message, true); return false; } } });
+  if (!n) acts.push({ label: "Supprimer / archiver", class: "danger", run: async () => { if (!(await confirmBox(`Supprimer le service « ${s.name} » ?`, "S'il a des rendez-vous, il sera archivé : plus réservable, mais ses rendez-vous restent consultables. Sinon il est supprimé définitivement.", "Supprimer ou archiver"))) return false; try { const r = await api("DELETE", "/api/admin/services/" + s.id); toast(r.archived ? "Archivé." : "Supprimé."); shell(); } catch (e) { toast(e.message, true); return false; } } });
   modal(n ? "Nouveau service" : s.name, f, acts);
 }
 
@@ -379,12 +451,12 @@ async function resourcesPage(el) {
   const exc = (await api("GET", "/api/admin/exceptions")).items;
   mount(el, h("div", { class: "bar" }, h("h1", {}, "Agendas et horaires"), h("button", { class: "primary", on: { click: () => resourceEditor() } }, "+ Nouvel agenda")),
     h("p", { class: "muted" }, "Un agenda est une personne, une salle ou un équipement. Un rendez-vous occupe l'un de ses agendas ; deux services qui partagent un agenda ne se chevauchent jamais."),
-    RESOURCES.map((r) => h("div", { class: "card" }, h("div", { class: "bar" }, h("h2", {}, r.name, " ", h("span", { class: "badge" }, { person: "personne", room: "salle", equipment: "matériel" }[r.kind]), r.active ? null : h("span", { class: "badge cancelled" }, "inactif")), h("button", { on: { click: () => resourceEditor(r) } }, "Modifier")),
+    RESOURCES.map((r) => h("div", { class: "card" }, h("div", { class: "bar" }, h("h2", {}, r.name, " ", h("span", { class: "badge" }, { person: "personne", room: "salle", equipment: "matériel" }[r.kind]), r.active ? null : h("span", { class: "badge cancelled" }, "inactif")), h("button", { "aria-label": "Modifier l'agenda " + r.name, on: { click: () => resourceEditor(r) } }, "Modifier")),
       r.description ? h("p", { class: "muted small" }, r.description) : null,
       h("dl", {}, WD_ORDER.map((d) => [h("dt", {}, WD[d]), h("dd", {}, r.availability.filter((a) => a.weekday === d).map((a) => `${a.start}–${a.end}`).join(", ") || h("span", { class: "muted" }, "fermé"))])))),
     h("div", { class: "card" }, h("div", { class: "bar" }, h("h2", {}, "Indisponibilités (congés, absences)"), h("button", { on: { click: () => excEditor() } }, "+ Bloquer une période")),
       exc.length ? h("table", {}, h("tbody", {}, exc.map((x) => h("tr", {}, h("td", {}, fmtShortDay(x.start_ts) + " " + fmtTime(x.start_ts) + " → " + fmtShortDay(x.end_ts) + " " + fmtTime(x.end_ts)), h("td", {}, x.reason, h("div", { class: "muted small" }, x.resource_id ? (RESOURCES.find((r) => r.id === x.resource_id) || {}).name : "Tous les agendas")),
-        h("td", { class: "right" }, h("button", { class: "link", on: { click: () => run(async () => { await api("DELETE", "/api/admin/exceptions/" + x.id); resourcesPage(el); }) } }, "Retirer")))))) : h("p", { class: "muted" }, "Aucune période bloquée.")),
+        h("td", { class: "right" }, h("button", { class: "link", "aria-label": `Retirer la période du ${fmtShortDay(x.start_ts)} ${fmtTime(x.start_ts)}${x.reason ? " (" + x.reason + ")" : ""}`, on: { click: () => run(async () => { await api("DELETE", "/api/admin/exceptions/" + x.id); resourcesPage(el); }) } }, "Retirer")))))) : h("p", { class: "muted" }, "Aucune période bloquée.")),
     h("div", { class: "card", id: "closures" }), isAdmin() ? h("div", { class: "card", id: "busy" }) : null);
   closuresCard($("#closures", el), U_YEAR());
   if (isAdmin()) busyCard($("#busy", el));
@@ -403,16 +475,16 @@ async function busyCard(el) {
     h("td", {}, c.resource_id ? (RESOURCES.find((r) => r.id === c.resource_id) || {}).name : "Tous les agendas", c.active ? null : h("div", { class: "muted small" }, "désactivé")),
     h("td", {}, statusOf(c), h("div", { class: "muted small" }, c.last_sync ? `${fmtShortDay(c.last_sync)} ${fmtTime(c.last_sync)} · ${c.last_count} événement(s)` : ""), c.stale ? h("div", { class: "notice warn" }, icon("alert"), "Cache périmé : dernière synchro réussie trop ancienne.") : null),
     h("td", { class: "right" },
-      h("button", { class: "link", on: { click: () => run(async () => { const r = await api("POST", `/api/admin/busy/calendars/${c.id}/sync`, {}); toast(r.last_status === "error" ? "Échec : " + r.last_error : "Synchronisé.", r.last_status === "error"); redraw(); }) } }, "Actualiser"), " ",
-      h("button", { class: "link", on: { click: () => run(async () => { await api("PATCH", "/api/admin/busy/calendars/" + c.id, { active: !c.active }); redraw(); }) } }, c.active ? "Désactiver" : "Activer"), " ",
-      h("button", { class: "link", on: { click: () => { if (confirm("Supprimer ce calendrier externe ?")) run(async () => { await api("DELETE", "/api/admin/busy/calendars/" + c.id); redraw(); }); } } }, "Supprimer"))));
+      h("button", { class: "link", "aria-label": "Actualiser le calendrier " + c.label, on: { click: () => run(async () => { const r = await api("POST", `/api/admin/busy/calendars/${c.id}/sync`, {}); toast(r.last_status === "error" ? "Échec : " + r.last_error : "Synchronisé.", r.last_status === "error"); redraw(); }) } }, "Actualiser"), " ",
+      h("button", { class: "link", "aria-label": (c.active ? "Désactiver" : "Activer") + " le calendrier " + c.label, on: { click: () => run(async () => { await api("PATCH", "/api/admin/busy/calendars/" + c.id, { active: !c.active }); redraw(); }) } }, c.active ? "Désactiver" : "Activer"), " ",
+      h("button", { class: "link", "aria-label": "Supprimer le calendrier " + c.label, on: { click: async () => { if (await confirmBox(`Supprimer le calendrier externe « ${c.label} » ?`, "Ses événements ne bloqueront plus les créneaux de " + (c.resource_id ? "l'agenda concerné." : "vos agendas."), "Supprimer")) run(async () => { await api("DELETE", "/api/admin/busy/calendars/" + c.id); redraw(); }); } } }, "Supprimer"))));
   mount(el, h("div", { class: "bar" }, h("h2", {}, "Calendriers externes (occupation)"), B.enabled ? h("button", { on: { click: () => busyEditor(redraw) } }, "+ Ajouter") : null),
     h("p", { class: "muted" }, "Importe des calendriers au format ICS (lien d'abonnement, sans connexion OAuth) en lecture seule : les événements occupés bloquent les créneaux de l'agenda choisi, ou de tous les agendas. Le lien est chiffré et n'est plus jamais affiché."),
     B.stale ? h("div", { class: "notice warn" }, icon("alert"), `${B.stale} calendrier(s) externe(s) n'ont pas été synchronisés depuis plus de 3 fois la fréquence. Les derniers événements connus continuent de bloquer les créneaux ; les réservations ne sont pas bloquées.`) : null,
     h("div", { class: "row" },
       h("label", { style: "font-weight:400;display:flex;align-items:center" }, h("input", { type: "checkbox", checked: B.enabled, on: { change: (e) => setting("busy_enabled", e.target.checked) } }), "Activer l'import"),
       field("Actualisation", h("select", { on: { change: (e) => setting("busy_refresh_min", +e.target.value) } }, BUSY_FREQ.map(([v, l]) => h("option", { value: v, selected: v === B.refresh_min }, l)))),
-      h("label", { style: "font-weight:400;display:flex;align-items:center" }, h("input", { type: "checkbox", checked: B.allow_private, on: { change: (e) => { if (!e.target.checked || confirm("Autoriser les adresses privées et HTTP ? Le serveur pourra interroger votre réseau local (jamais les adresses de métadonnées cloud).")) setting("busy_allow_private", e.target.checked); else e.target.checked = false; } } }), "Autoriser les URL privées (réseau local, HTTP)")),
+      h("label", { style: "font-weight:400;display:flex;align-items:center" }, h("input", { type: "checkbox", checked: B.allow_private, on: { change: async (e) => { const cb = e.target; if (!cb.checked) return setting("busy_allow_private", false); cb.checked = false; if (await confirmBox("Autoriser les adresses privées et HTTP ?", "Le serveur pourra interroger votre réseau local (jamais les adresses de métadonnées cloud).", "Autoriser", false)) setting("busy_allow_private", true); } } }), "Autoriser les URL privées (réseau local, HTTP)")),
     B.items.length ? h("table", {}, h("tbody", {}, rows)) : h("p", { class: "muted" }, B.enabled ? "Aucun calendrier externe." : "Import désactivé."));
 }
 function busyEditor(done) {
@@ -434,41 +506,43 @@ function descBox(v) {
 /** Photo d'un agenda : envoi immédiat (indépendant du bouton Enregistrer), PNG/JPEG/WebP, 256 Ko et 1024 px au plus. */
 function photoBox(r) {
   const OK = ["image/png", "image/jpeg", "image/webp"], box = h("div", { class: "logo-box" });
-  const draw = () => {
+  const draw = (refocus) => {
     const input = h("input", { type: "file", accept: OK.join(","), class: "hidden", on: { change: () => { if (input.files[0]) send(input.files[0]); input.value = ""; } } });
     mount(box, h("div", { class: "rprev" },
       r.photo_url ? h("img", { class: "pav", src: r.photo_url, alt: "Photo actuelle", width: 44, height: 44 }) : h("span", { class: "pav", "aria-hidden": "true" }, initial(r.name || "?")),
       h("div", { class: "row fit" }, h("button", { type: "button", on: { click: () => input.click() } }, r.photo_url ? "Remplacer la photo" : "Choisir une photo"), r.photo_url ? h("button", { type: "button", class: "danger", on: { click: remove } }, "Retirer") : null), input),
       h("div", { class: "muted small" }, "PNG, JPEG ou WebP, 256 Ko et 1024 px maximum, affichée en rond (préférez une image carrée). Le SVG n'est pas accepté. Sans photo, les initiales sont montrées."));
+    if (refocus) box.querySelector("button").focus();
   };
   const send = (file) => run(async () => {
     if (!OK.includes(file.type) && file.type) throw new Error(file.type === "image/svg+xml" ? "Les images SVG sont refusées (elles peuvent contenir du script)." : "Format non accepté : utilisez PNG, JPEG ou WebP.");
     if (file.size > 256 * 1024) throw new Error("Image trop lourde : 256 Ko maximum.");
     const data = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(",")[1] || ""); fr.onerror = () => rej(new Error("Lecture du fichier impossible.")); fr.readAsDataURL(file); });
-    const x = await api("PUT", `/api/admin/resources/${r.id}/photo`, { data }); r.photo_url = x.photo_url; toast("Photo enregistrée."); draw();
+    const x = await api("PUT", `/api/admin/resources/${r.id}/photo`, { data }); r.photo_url = x.photo_url; toast("Photo enregistrée."); draw(true);
   });
-  const remove = () => run(async () => { await api("DELETE", `/api/admin/resources/${r.id}/photo`); r.photo_url = null; toast("Photo retirée."); draw(); });
+  const remove = () => run(async () => { await api("DELETE", `/api/admin/resources/${r.id}/photo`); r.photo_url = null; toast("Photo retirée."); draw(true); });
   draw();
-  return h("div", {}, h("label", {}, "Photo (facultative)"), box);
+  const lid = uid("lbl");
+  return h("div", { role: "group", "aria-labelledby": lid }, lbl("Photo (facultative)", lid), box);
 }
 function resourceEditor(r = null) {
   const n = !r; r = r || { name: "", kind: "person", color: "#5b4cf5", active: true, priority: 0, availability: [{ weekday: 1, start: "09:00", end: "12:00" }, { weekday: 1, start: "14:00", end: "18:00" }] };
   const av = JSON.parse(JSON.stringify(r.availability));
   const box = h("div", {});
-  const draw = () => mount(box, WD_ORDER.map((d) => h("div", { class: "hours" }, h("strong", {}, WD[d]), h("div", {}, av.map((a, i) => a.weekday === d ? h("div", { class: "range" }, h("input", { type: "time", value: a.start, on: { change: (e) => a.start = e.target.value } }), "→", h("input", { type: "time", value: a.end, on: { change: (e) => a.end = e.target.value } }), h("button", { class: "link", on: { click: () => { av.splice(i, 1); draw(); } } }, "✕")) : null),
-    h("button", { class: "link", on: { click: () => { av.push({ weekday: d, start: "09:00", end: "17:00" }); draw(); } } }, "+ plage")))));
+  const draw = (focusSel) => { mount(box, WD_ORDER.map((d) => { let k = 0; const dn = WD[d].toLowerCase(); return h("div", { class: "hours" }, h("strong", {}, WD[d]), h("div", {}, av.map((a, i) => { if (a.weekday !== d) return null; k++; return h("div", { class: "range" }, h("input", { type: "time", value: a.start, "aria-label": `${WD[d]}, début de la plage ${k}`, on: { change: (e) => a.start = e.target.value } }), "→", h("input", { type: "time", value: a.end, "aria-label": `${WD[d]}, fin de la plage ${k}`, on: { change: (e) => a.end = e.target.value } }), h("button", { type: "button", class: "link", "aria-label": `Supprimer la plage ${k} du ${dn}`, on: { click: () => { av.splice(i, 1); draw(`[data-add="${d}"]`); } } }, "✕")); }),
+    h("button", { type: "button", class: "link", "data-add": String(d), "aria-label": `Ajouter une plage le ${dn}`, on: { click: () => { av.push({ weekday: d, start: "09:00", end: "17:00" }); draw(`[aria-label="${WD[d]}, début de la plage ${k + 1}"]`); } } }, "+ plage"))); })); if (focusSel) { const x = box.querySelector(focusSel); if (x) x.focus(); } };
   draw();
   const f = h("form", { on: { submit: (e) => e.preventDefault() } }, h("div", { class: "row" }, field("Nom", inp("name", r.name, { required: true }), "Ce nom est public : il est montré aux clients quand un service leur laisse choisir leur prestataire, puis dans leurs confirmations et courriels."), field("Type", sel("kind", [["person", "Personne"], ["room", "Salle"], ["equipment", "Matériel"]], r.kind))), chk("active", r.active, "Actif"),
     field("Description publique (facultative)", descBox(r.description || ""), "Montrée sous le nom quand le client choisit son prestataire. 280 caractères au plus."), n ? h("p", { class: "muted small" }, "La photo pourra être ajoutée après l'enregistrement de l'agenda.") : photoBox(r), field("Priorité", inp("priority", r.priority ?? 0, { type: "number", min: 0, max: 10000 }), "Quand une seule ressource suffit : la plus petite valeur est choisie d'abord (à égalité : ordre d'affichage)."), h("h3", {}, "Horaires d'ouverture hebdomadaires"), box);
   const acts = [{ label: "Enregistrer", class: "primary", run: async () => { const d = fd(f); try { const body = { name: d.name, kind: d.kind, description: d.description || "", active: !!d.active, priority: +d.priority || 0, availability: av }; await api(n ? "POST" : "PATCH", n ? "/api/admin/resources" : "/api/admin/resources/" + r.id, body); toast("Enregistré."); shell(); } catch (e) { toast(e.message, true); return false; } } }];
-  if (!n) acts.push({ label: "Supprimer", class: "danger", run: async () => { if (!confirm("Supprimer cet agenda ?")) return false; try { await api("DELETE", "/api/admin/resources/" + r.id); shell(); } catch (e) { toast(e.message, true); return false; } } });
+  if (!n) acts.push({ label: "Supprimer", class: "danger", run: async () => { if (!(await confirmBox(`Supprimer l'agenda « ${r.name} » ?`, "Ses horaires sont supprimés et il est retiré des services qui l'utilisent. Le serveur refuse s'il reste des rendez-vous à venir sur cet agenda ou s'il est le dernier actif.", "Supprimer"))) return false; try { await api("DELETE", "/api/admin/resources/" + r.id); shell(); } catch (e) { toast(e.message, true); return false; } } });
   modal(n ? "Nouvel agenda" : r.name, f, acts);
 }
 /** Liste les rendez-vous en conflit (ils restent en place : à déplacer ou annuler à la main). */
 const U_YEAR = () => parts(Date.now()).year;
 function showConflicts(title, list, notified) {
   modal(title, h("div", {}, h("p", {}, `${list.length} rendez-vous existant(s) tombent sur cette fermeture. Ils n'ont pas été annulés.`, notified ? ` ${notified} client(s) prévenu(s) par courriel.` : " Aucun courriel envoyé."),
-    h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, ["Date", "Client", "Service", "Réf."].map((x) => h("th", {}, x)))),
+    h("div", { class: "scroll" }, h("table", {}, cap("Rendez-vous touchés"), h("thead", {}, h("tr", {}, ths(["Date", "Client", "Service", "Réf."]))),
       h("tbody", {}, list.map((x) => h("tr", {}, h("td", {}, fmtShortDay(x.start) + " " + fmtTime(x.start)), h("td", {}, x.name, h("div", { class: "muted small" }, x.email)), h("td", {}, x.service, x.closure ? h("div", { class: "muted small" }, x.closure) : null), h("td", {}, x.ref))))))), []);
 }
 const MONTHS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
@@ -488,7 +562,7 @@ async function closuresCard(el, year, previewCountry) {
     toast("Jours fériés enregistrés."); redraw(year, undefined); if (r.conflicts.length) showConflicts("Jours fériés", r.conflicts, r.notified);
   });
   const annual = C.annual.map((a) => h("tr", {}, h("td", {}, a.label), h("td", {}, `${dmFmt(a.start_day, a.start_month)} → ${dmFmt(a.end_day, a.end_month)}`), h("td", {}, h("label", { style: "font-weight:400" }, h("input", { type: "checkbox", checked: a.active, on: { change: (e) => run(async () => { const r = await api("PATCH", "/api/admin/closures/annual/" + a.id, { active: e.target.checked, notify: false }); redraw(year, undefined); if (r.conflicts.length) showConflicts("Fermeture réactivée", r.conflicts, 0); }) } }), " Active")),
-    h("td", { class: "right" }, h("button", { class: "link", on: { click: () => { if (confirm("Supprimer cette fermeture ?")) run(async () => { await api("DELETE", "/api/admin/closures/annual/" + a.id); redraw(year, undefined); }); } } }, "Supprimer"))));
+    h("td", { class: "right" }, h("button", { class: "link", "aria-label": "Supprimer la fermeture annuelle " + a.label, on: { click: async () => { if (await confirmBox(`Supprimer la fermeture « ${a.label} » ?`, `Du ${dmFmt(a.start_day, a.start_month)} au ${dmFmt(a.end_day, a.end_month)} : ces dates redeviendront réservables chaque année. Les rendez-vous existants ne sont pas touchés.`, "Supprimer")) run(async () => { await api("DELETE", "/api/admin/closures/annual/" + a.id); redraw(year, undefined); }); } } }, "Supprimer"))));
   mount(el, h("div", { class: "bar" }, h("h2", {}, "Fermetures et jours fériés")),
     h("p", { class: "muted small" }, "Aucun créneau n'est proposé les jours fermés. Les rendez-vous déjà pris ne sont jamais supprimés : ils sont listés pour que vous les traitiez."),
     h("h3", {}, "Jours fériés"), h("div", { class: "row" }, field("Pays", countrySel), field("Année", yearSel)),
@@ -521,8 +595,8 @@ function payWebhookBox(pay) {
     h("p", { class: "muted small" }, "Permet à votre prestataire (ou un automate) de confirmer un paiement : POST " + p.webhook.url + " avec le corps JSON {\"ref\":\"<référence>\"}, l'en-tête X-Payment-Timestamp (secondes Unix) et X-Payment-Signature = HMAC-SHA256 hexadécimal de « <timestamp>.<corps brut> » avec le secret partagé. Tolérance 5 min, chaque signature n'est acceptée qu'une fois. Désactivé tant qu'aucun secret n'est généré."),
     secret ? h("div", { class: "notice" }, h("div", {}, h("strong", {}, "Secret (affiché une seule fois, copiez-le maintenant) :"), h("div", { class: "mono", style: "word-break:break-all;margin-top:6px" }, secret))) : null,
     h("p", {}, h("span", { class: "badge " + (p.webhook.active ? "confirmed" : "cancelled") }, p.webhook.configured ? (p.webhook.active ? "Actif" : "Secret généré (paiement désactivé)") : "Désactivé")),
-    h("div", { class: "row fit" }, h("button", { type: "button", on: { click: async () => { if (p.webhook.configured && !confirm("Régénérer le secret ? L'ancien cesse de fonctionner immédiatement.")) return; try { const r = await api("POST", "/api/admin/payment/secret", {}); draw(r, r.secret); } catch (e) { toast(e.message, true); } } } }, p.webhook.configured ? "Régénérer le secret" : "Générer un secret"),
-      p.webhook.configured ? h("button", { type: "button", class: "danger", on: { click: async () => { if (!confirm("Désactiver le webhook ?")) return; try { draw(await api("DELETE", "/api/admin/payment/secret")); } catch (e) { toast(e.message, true); } } } }, "Désactiver le webhook") : null));
+    h("div", { class: "row fit" }, h("button", { type: "button", on: { click: async () => { if (p.webhook.configured && !(await confirmBox("Régénérer le secret du webhook de paiement ?", "L'ancien secret cesse de fonctionner immédiatement : mettez à jour votre prestataire ou votre automate avec le nouveau.", "Régénérer"))) return; try { const r = await api("POST", "/api/admin/payment/secret", {}); draw(r, r.secret); } catch (e) { toast(e.message, true); } } } }, p.webhook.configured ? "Régénérer le secret" : "Générer un secret"),
+      p.webhook.configured ? h("button", { type: "button", class: "danger", on: { click: async () => { if (!(await confirmBox("Désactiver le webhook de paiement ?", "Les paiements ne seront plus confirmés automatiquement : il faudra marquer chaque réservation comme payée à la main.", "Désactiver"))) return; try { draw(await api("DELETE", "/api/admin/payment/secret")); } catch (e) { toast(e.message, true); } } } }, "Désactiver le webhook") : null));
   draw(pay);
   return box;
 }
@@ -530,33 +604,44 @@ function payWebhookBox(pay) {
 function logoBox(meta, urlValue) {
   const OK = ["image/png", "image/jpeg", "image/webp", "image/gif"];
   const box = h("div", { class: "logo-box" });
-  const draw = (m) => {
+  const lid = uid("lbl");
+  const draw = (m, refocus) => {
     const input = h("input", { type: "file", accept: OK.join(","), class: "hidden", on: { change: () => { if (input.files[0]) send(input.files[0]); input.value = ""; } } });
-    const zone = h("div", { class: "drop", tabindex: 0, role: "button", "aria-label": "Déposer, coller ou choisir un logo", on: {
+    // zone non interactive : les touches Entrée et Espace restent à leurs boutons (Parcourir, Remplacer, Retirer)
+    const zone = h("div", { class: "drop", role: "group", "aria-labelledby": lid, on: {
       dragenter: (e) => { e.preventDefault(); zone.classList.add("over"); }, dragover: (e) => { e.preventDefault(); zone.classList.add("over"); },
       dragleave: () => zone.classList.remove("over"),
-      drop: (e) => { e.preventDefault(); zone.classList.remove("over"); const f = e.dataTransfer && e.dataTransfer.files[0]; if (f) send(f); },
-      keydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); input.click(); } } } },
+      drop: (e) => { e.preventDefault(); zone.classList.remove("over"); const f = e.dataTransfer && e.dataTransfer.files[0]; if (f) send(f); } } },
       m ? h("img", { class: "drop-prev", src: "/brand/logo?v=" + m.hash, alt: "Logo actuel" }) : null,
       h("div", { class: "drop-txt" }, m ? h("div", {}, h("b", {}, "Logo enregistré"), h("div", { class: "muted small" }, `${m.w} × ${m.h} px · ${Math.max(1, Math.round(m.size / 1024))} Ko`)) : h("div", {}, h("b", {}, "Déposez un logo ici"), h("div", { class: "muted small" }, "ou collez une image (Ctrl+V)"))),
       h("div", { class: "row fit" }, h("button", { type: "button", on: { click: () => input.click() } }, m ? "Remplacer" : "Parcourir"), m ? h("button", { type: "button", class: "danger", on: { click: remove } }, "Retirer") : null), input);
     mount(box, zone, h("div", { class: "muted small" }, "PNG, JPEG, WebP ou GIF, 512 Ko et 2048 px maximum. Le SVG n'est pas accepté. L'image n'est pas redimensionnée : fournissez-la à la bonne taille (hauteur affichée : 30 à 40 px)."));
+    if (refocus) zone.querySelector("button").focus();
   };
   const send = (file) => run(async () => {
     if (!OK.includes(file.type) && file.type) throw new Error(file.type === "image/svg+xml" ? "Les images SVG sont refusées (elles peuvent contenir du script)." : "Format non reconnu : utilisez PNG, JPEG, WebP ou GIF.");
     if (file.size > 512 * 1024) throw new Error("Image trop lourde : 512 Ko maximum.");
     const data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1] || ""); r.onerror = () => rej(new Error("Lecture du fichier impossible.")); r.readAsDataURL(file); });
-    const r = await api("PUT", "/api/admin/brand/logo", { data }); toast("Logo enregistré."); draw(r.logo);
+    const r = await api("PUT", "/api/admin/brand/logo", { data }); toast("Logo enregistré."); draw(r.logo, true);
   });
-  const remove = () => run(async () => { await api("DELETE", "/api/admin/brand/logo"); toast("Logo retiré."); draw(null); });
+  const remove = () => run(async () => { await api("DELETE", "/api/admin/brand/logo"); toast("Logo retiré."); draw(null, true); });
   const onPaste = (e) => { if (!box.isConnected) return document.removeEventListener("paste", onPaste); const f = [...(e.clipboardData ? e.clipboardData.files : [])][0]; if (f && f.type.startsWith("image/")) { e.preventDefault(); send(f); } };
   document.addEventListener("paste", onPaste);
   draw(meta);
-  return h("div", {}, h("label", {}, "Logo"), box,
+  return h("div", {}, lbl("Logo", lid), box,
     h("details", { class: "logo-url", open: !!urlValue }, h("summary", {}, "ou indiquer l'adresse https d'un logo"), field("Logo (URL https)", inp("logo_url", urlValue, { type: "url" }), "Utilisée seulement si aucun logo n'est déposé ci-dessus.")));
 }
 async function settingsPage(el) {
   const [{ settings: s, env, ical_url, logo_upload }, tpl, loc, pay] = await Promise.all([api("GET", "/api/admin/settings"), api("GET", "/api/admin/templates"), api("GET", "/api/admin/locales"), api("GET", "/api/admin/payment")]);
+  const colorIn = inp("brand_color", s.brand_color, { type: "color" }), colorWarn = h("div", { class: "small warnbox", role: "status" });
+  const checkColor = () => {
+    const c = contrastInfo(colorIn.value);
+    if (!c || c.ok) return mount(colorWarn);
+    const probs = []; if (c.textRatio < 4.5) probs.push(`le texte ${c.text} sur cette couleur n'atteint que ${fr1(c.textRatio)}:1`); if (c.inkRatio < 4.5) probs.push(`les liens et éléments colorés sur fond blanc n'atteignent que ${fr1(c.inkRatio)}:1`);
+    mount(colorWarn, icon("alert"), `Contraste insuffisant (4,5:1 recommandé) : ${probs.join(" ; ")}. Votre choix n'est pas modifié ; une teinte plus foncée serait plus lisible.`);
+  };
+  colorIn.addEventListener("input", checkColor); colorIn.addEventListener("change", checkColor);
+  const colorField = field("Couleur", h("div", {}, colorIn, colorWarn)); checkColor();
   const f = h("form", { on: { submit: (e) => { e.preventDefault(); run(async () => {
     const d = fd(f);
     await api("PUT", "/api/admin/settings", { brand_name: d.brand_name, brand_color: d.brand_color, logo_url: d.logo_url, tagline: d.tagline, tz: d.tz, locale: d.locale, confirm_text: d.confirm_text, footer: d.footer, legal_url: d.legal_url, notify_email: d.notify_email,
@@ -564,7 +649,7 @@ async function settingsPage(el) {
       jitsi_url: d.jitsi_url, public_enabled: !!d.public_enabled, waitlist_enabled: !!d.waitlist_enabled, waitlist_mode: d.waitlist_mode, waitlist_hold_hours: +d.waitlist_hold_hours || 24, show_powered_by: !!d.show_powered_by, payment_enabled: !!d.payment_enabled, payment_expiry_min: Math.max(0, +d.payment_expiry_min || 0) });
     toast("Réglages enregistrés."); document.querySelector("link[href='/theme.css']").href = "/theme.css?" + Date.now(); shell();
   }); } } },
-    h("div", { class: "card" }, h("h2", {}, "Marque"), h("div", { class: "row" }, field("Nom affiché", inp("brand_name", s.brand_name, { placeholder: APPINFO.name })), field("Couleur", inp("brand_color", s.brand_color, { type: "color" }))),
+    h("div", { class: "card" }, h("h2", {}, "Marque"), h("div", { class: "row" }, field("Nom affiché", inp("brand_name", s.brand_name, { placeholder: APPINFO.name })), colorField),
       logoBox(logo_upload, s.logo_url), field("Phrase d'accroche", inp("tagline", s.tagline)), field("Texte de confirmation", h("textarea", { name: "confirm_text" }, s.confirm_text)),
       h("div", { class: "row" }, field("Pied de page", inp("footer", s.footer)), field("Lien des mentions légales", inp("legal_url", s.legal_url, { type: "url" })))),
     h("div", { class: "card" }, h("h2", {}, "Vocabulaire de votre métier"), h("p", { class: "muted small" }, "Remplace les mots employés dans les pages et les e-mails (client → patient, rendez-vous → consultation…)."),
@@ -581,14 +666,14 @@ async function settingsPage(el) {
       payWebhookBox(pay)),
     h("button", { class: "primary" }, "Enregistrer"));
   const tcards = tpl.items.map((t) => h("div", { class: "card" }, h("strong", {}, t.name), h("p", { class: "muted small" }, t.description), h("p", { class: "small" }, t.services.join(" · ")),
-    h("button", { on: { click: () => { if (confirm(`Ajouter les services du modèle « ${t.name} » ? Vos services existants sont conservés.`)) run(async () => { const r = await api("POST", `/api/admin/templates/${t.id}/apply`, {}); toast(`${r.created} service(s) créé(s).`); shell(); }); } } }, "Appliquer ce modèle")));
-  mount(el, h("h1", {}, "Personnalisation"), f, h("h2", {}, "Modèles métier"), h("div", { class: "grid cols2" }, tcards),
+    h("button", { on: { click: async () => { if (await confirmBox(`Appliquer le modèle « ${t.name} » ?`, `Les services suivants seront créés : ${t.services.join(", ")}. Vos services existants sont conservés ; appliquer deux fois le même modèle crée les services en double. Le vocabulaire de votre métier peut être modifié.`, "Appliquer le modèle", false)) run(async () => { const r = await api("POST", `/api/admin/templates/${t.id}/apply`, {}); toast(`${r.created} service(s) créé(s).`); shell(); }); } } }, "Appliquer ce modèle")));
+  mount(el, h("h1", {}, "Apparence"), f, h("h2", {}, "Modèles métier"), h("div", { class: "grid cols2" }, tcards),
     h("div", { class: "card" }, h("h2", {}, "État de l'instance"), h("dl", {}, h("dt", {}, "Adresse publique"), h("dd", {}, env.public_url), h("dt", {}, "E-mails (SMTP)"), h("dd", {}, env.smtp ? (env.smtp === "ui" ? "configuré dans l'interface" : "configuré par variable d'environnement") : "non configuré"), h("dt", {}, "SSO (OIDC)"), h("dd", {}, env.oidc || "non configuré"),
       h("dt", {}, "Serveur MCP"), h("dd", {}, env.mcp ? env.public_url + "/mcp" : "désactivé"), h("dt", {}, "Webhooks"), h("dd", {}, env.webhooks ? "activés" : "désactivés (WEBHOOKS_ENABLED)"), h("dt", {}, "Envoi SIEM"), h("dd", {}, env.siem ? "actif" : "inactif"),
       h("dt", {}, "Sauvegarde"), h("dd", {}, env.backup_auto ? "quotidienne" + (env.backup_encrypted ? ", chiffrée" : ", non chiffrée (définissez BACKUP_KEY)") : "désactivée"), h("dt", {}, "Conservation"), h("dd", {}, `audit ${env.retention.audit_days} j, adresses IP ${env.retention.ip_days} j`)),
       h("a", { class: "btn", href: "#email" }, icon("mail"), "Configurer les courriels")),
     h("div", { class: "card" }, h("h2", {}, "Flux d'agenda (iCalendar)"), h("p", { class: "muted small" }, "Abonnez Google Agenda, Outlook ou Apple Calendar à cette adresse (lecture seule). Elle contient les rendez-vous confirmés des 4 prochains mois, sans nom de client."),
-      ical_url ? h("pre", {}, ical_url) : h("p", { class: "muted" }, "Aucun flux généré."), h("button", { on: { click: () => { if (!ical_url || confirm("Régénérer invalidera l'ancienne adresse. Continuer ?")) run(async () => { await api("POST", "/api/admin/settings/ical", {}); settingsPage(el); }); } } }, ical_url ? "Régénérer l'adresse" : "Générer l'adresse")));
+      ical_url ? h("pre", {}, ical_url) : h("p", { class: "muted" }, "Aucun flux généré."), h("button", { on: { click: async () => { if (!ical_url || await confirmBox("Régénérer l'adresse du flux iCalendar ?", "L'ancienne adresse cesse de fonctionner : les agendas qui y sont abonnés (Google Agenda, Outlook, Apple Calendar) devront être mis à jour avec la nouvelle.", "Régénérer")) run(async () => { await api("POST", "/api/admin/settings/ical", {}); settingsPage(el); }); } } }, ical_url ? "Régénérer l'adresse" : "Générer l'adresse")));
 }
 
 
@@ -663,7 +748,7 @@ async function emailPage(el) {
     h("div", { class: "row fit", style: "margin-top:16px" }, h("button", { class: "primary", on: { click: () => run(async () => {
       const d = fd(f); const r = await api("PUT", "/api/admin/smtp", { host: d.host, port: +d.port, secure: d.secure, user: d.user, password: d.password, from: d.from });
       APPINFO.smtp = true; toast(r.requeued ? `Enregistré. ${r.requeued} message(s) en attente repartent.` : "Enregistré."); emailPage(el);
-    }) } }, icon("check"), "Enregistrer"), cur.source ? h("button", { on: { click: () => { if (confirm("Retirer cette configuration ? Si une configuration par variable d'environnement existe, elle reprend la main.")) run(async () => { await api("DELETE", "/api/admin/smtp"); emailPage(el); }); } } }, "Retirer") : null));
+    }) } }, icon("check"), "Enregistrer"), cur.source ? h("button", { on: { click: async () => { if (await confirmBox("Retirer la configuration SMTP ?", `Le serveur « ${cur.host || "SMTP"} » enregistré ici est supprimé, avec son mot de passe. Si une configuration par variable d'environnement existe, elle reprend la main ; sinon plus aucun courriel n'est envoyé.`, "Retirer")) run(async () => { await api("DELETE", "/api/admin/smtp"); emailPage(el); }); } } }, "Retirer") : null));
   const res = h("div", {});
   const test = h("form", { class: "row end", on: { submit: (e) => { e.preventDefault(); run(async () => {
     mount(res, h("p", { class: "muted" }, "Envoi en cours…")); const r = await api("POST", "/api/admin/smtp/test", { to: test.to.value });
@@ -672,13 +757,13 @@ async function emailPage(el) {
   mount(el, pageHead("Courriels", "Confirmations, rappels et annulations partent par ce serveur SMTP."),
     h("div", { class: "card" }, h("div", { class: "bar" }, h("h2", {}, "Serveur d'envoi"), cur.source ? h("span", { class: "badge ok" }, icon("check"), cur.source === "ui" ? "Configuré ici" : "Configuré par variable d'environnement") : h("span", { class: "badge pending" }, "Non configuré")), f),
     h("div", { class: "card" }, h("h2", {}, "Tester"), test, res),
-    h("div", { class: "card" }, h("h2", {}, "File d'envoi"), ob.items.length ? h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, ["Date", "Destinataire", "Objet", "Statut"].map((x) => h("th", {}, x)))), h("tbody", {}, ob.items.slice(0, 15).map((m) => h("tr", {}, h("td", {}, fmtShortDay(m.created_at) + " " + fmtTime(m.created_at)), h("td", {}, m.to_addr), h("td", {}, m.subject), h("td", {}, h("span", { class: "badge " + m.status }, m.status), m.last_error ? h("div", { class: "muted small" }, m.last_error) : null)))))) : h("div", { class: "empty" }, icon("inbox"), h("span", {}, "Aucun message pour l'instant."))));
+    h("div", { class: "card" }, h("h2", {}, "File d'envoi"), ob.items.length ? h("div", { class: "scroll" }, h("table", {}, cap("File d'envoi des courriels"), h("thead", {}, h("tr", {}, ths(["Date", "Destinataire", "Objet", "Statut"]))), h("tbody", {}, ob.items.slice(0, 15).map((m) => h("tr", {}, h("td", {}, fmtShortDay(m.created_at) + " " + fmtTime(m.created_at)), h("td", {}, m.to_addr), h("td", {}, m.subject), h("td", {}, h("span", { class: "badge " + m.status }, m.status), m.last_error ? h("div", { class: "muted small" }, m.last_error) : null)))))) : h("div", { class: "empty" }, icon("inbox"), h("span", {}, "Aucun message pour l'instant."))));
 }
 
 /* ---------- accès : fournisseurs de connexion ---------- */
 async function accessPage(el) {
   const v = await api("GET", "/api/admin/sso");
-  const copyRow = (label, value) => h("div", {}, h("label", {}, label), h("div", { class: "row fit mid" }, h("code", {}, value), h("button", { type: "button", class: "ghost", on: { click: () => { navigator.clipboard.writeText(value); toast("Copié."); } } }, icon("copy"), "Copier")));
+  const copyRow = (label, value) => h("div", {}, lbl(label), h("div", { class: "row fit mid" }, h("code", {}, value), h("button", { type: "button", class: "ghost", "aria-label": "Copier : " + label, on: { click: () => { navigator.clipboard.writeText(value); toast("Copié."); } } }, icon("copy"), "Copier")));
   const srcBadge = (p) => !p.source ? h("span", { class: "badge pending" }, "Non configuré") : p.enabled ? h("span", { class: "badge ok" }, p.source === "env" ? "Actif (variables d'environnement)" : "Actif") : h("span", { class: "badge" }, "Désactivé");
   const results = {};
   const testBox = (id) => (results[id] = h("div", {}));
@@ -707,7 +792,7 @@ async function accessPage(el) {
     chk("require_provider_mfa", v.require_provider_mfa, "Exiger que le fournisseur ait imposé une double authentification"),
     h("p", { class: "muted small" }, "Refuse la connexion si le fournisseur ne signale pas de seconde étape (claim « amr »). Vérifiez que votre fournisseur l'envoie avant d'activer, sinon plus personne n'entrera par ce biais. Ne s'applique qu'au fournisseur OpenID Connect."),
     h("div", { class: "row fit", style: "margin-top:12px" }, h("button", { class: "primary", on: { click: () => run(async () => { await api("PUT", "/api/admin/sso", { allow_unverified_email: gen.allow_unverified_email.checked, require_provider_mfa: gen.require_provider_mfa.checked }); toast("Enregistré."); accessPage(el); }) } }, icon("check"), "Enregistrer")));
-  const del = (id, lab) => (id === "oidc" ? v.oidc : v.google).source === "ui" ? h("button", { on: { click: () => { if (confirm(`Retirer la configuration ${lab} ?`)) run(async () => { await api("DELETE", `/api/admin/sso/${id}`); accessPage(el); }); } } }, "Retirer") : null;
+  const del = (id, lab) => (id === "oidc" ? v.oidc : v.google).source === "ui" ? h("button", { on: { click: async () => { if (await confirmBox(`Retirer la configuration ${lab} ?`, `La configuration enregistrée ici (dont le secret client) est supprimée : plus personne ne pourra se connecter par ${lab}. Le compte local reste disponible.`, "Retirer")) run(async () => { await api("DELETE", `/api/admin/sso/${id}`); accessPage(el); }); } } }, "Retirer") : null;
 
   mount(el, pageHead("Accès", "Comment les membres de l'équipe se connectent à l'administration."),
     h("div", { class: "notice ok" }, "Le compte local (e-mail et mot de passe) reste toujours disponible. Les clients qui réservent n'ont pas de compte."),
@@ -726,7 +811,7 @@ async function accessPage(el) {
 async function teamPage(el) {
   const u = (await api("GET", "/api/admin/users")).items;
   mount(el, h("div", { class: "bar" }, h("h1", {}, "Équipe"), h("button", { class: "primary", on: { click: () => userEditor() } }, icon("plus"), "Ajouter ou inviter")),
-    h("div", { class: "card scroll" }, h("table", {}, h("thead", {}, h("tr", {}, ["Nom", "Rôle", "2FA", "Connexion", "Dernière connexion", ""].map((x) => h("th", {}, x)))), h("tbody", {}, u.map((x) => h("tr", {}, h("td", {}, x.name, h("div", { class: "muted small" }, x.email), x.active ? null : h("span", { class: "badge cancelled" }, "désactivé"), x.invited ? h("span", { class: "badge pending" }, "invité, pas encore connecté") : null), h("td", {}, ROLE[x.role]), h("td", {}, x.totp_enabled ? "✔" : "—"), h("td", {}, x.sso ? "SSO" : "Local"), h("td", {}, x.last_login ? fmtShortDay(x.last_login) : "—"), h("td", { class: "right" }, h("button", { class: "link", on: { click: () => userEditor(x) } }, "Modifier")))))),
+    h("div", { class: "card scroll" }, h("table", {}, cap("Équipe"), h("thead", {}, h("tr", {}, ths(["Nom", "Rôle", "2FA", "Connexion", "Dernière connexion", ""]))), h("tbody", {}, u.map((x) => h("tr", {}, h("td", {}, x.name, h("div", { class: "muted small" }, x.email), x.active ? null : h("span", { class: "badge cancelled" }, "désactivé"), x.invited ? h("span", { class: "badge pending" }, "invité, pas encore connecté") : null), h("td", {}, ROLE[x.role]), h("td", {}, x.totp_enabled ? h("span", { "aria-label": "activée" }, "✔") : h("span", { "aria-label": "non activée" }, "—")), h("td", {}, x.sso ? "SSO" : "Local"), h("td", {}, x.last_login ? fmtShortDay(x.last_login) : "—"), h("td", { class: "right" }, h("button", { class: "link", "aria-label": `Modifier le compte de ${x.name}`, on: { click: () => userEditor(x) } }, "Modifier")))))),
     h("p", { class: "muted small" }, "Propriétaire et administrateur : tout. Équipe : rendez-vous et consultation de la configuration.")));
 }
 function userEditor(u = null) {
@@ -735,7 +820,7 @@ function userEditor(u = null) {
   const f = h("form", { on: { submit: (e) => e.preventDefault() } }, field("Nom", inp("name", u.name, { required: true })), field("E-mail", inp("email", u.email, { type: "email", required: true, disabled: !n })), field("Rôle", sel("role", roles, u.role)), n || !u.sso ? pwField(n ? "Mot de passe initial (facultatif)" : "Nouveau mot de passe (laisser vide pour conserver)", inp("password", "", { type: "password", autocomplete: "new-password" }), n ? "Laissez vide pour inviter : la personne se connecte avec SSO ou Google, avec cette adresse, et le rôle choisi ici s'applique. Sinon 12 caractères minimum." : "12 caractères minimum, lettres et chiffres.") : null, n ? null : chk("active", u.active, "Compte actif"));
   const acts = [{ label: "Enregistrer", class: "primary", run: async () => { const d = fd(f); try { const body = { name: d.name, role: d.role }; if (d.password) body.password = d.password; if (n) { body.email = d.email; await api("POST", "/api/admin/users", body); } else { body.active = !!d.active; await api("PATCH", "/api/admin/users/" + u.id, body); } toast("Enregistré."); shell(); } catch (e) { toast(e.message, true); return false; } } }];
   if (!n && u.totp_enabled) acts.push({ label: "Réinitialiser la 2FA", run: async () => { try { await api("PATCH", "/api/admin/users/" + u.id, { reset_totp: true }); toast("2FA désactivée."); shell(); } catch (e) { toast(e.message, true); return false; } } });
-  if (!n && u.id !== ME.id) acts.push({ label: "Supprimer", class: "danger", run: async () => { if (!confirm("Supprimer ce compte ?")) return false; try { await api("DELETE", "/api/admin/users/" + u.id); shell(); } catch (e) { toast(e.message, true); return false; } } });
+  if (!n && u.id !== ME.id) acts.push({ label: "Supprimer", class: "danger", run: async () => { if (!(await confirmBox(`Supprimer le compte de ${u.name} ?`, `${u.email} ne pourra plus se connecter. Cette action est définitive.`, "Supprimer le compte"))) return false; try { await api("DELETE", "/api/admin/users/" + u.id); shell(); } catch (e) { toast(e.message, true); return false; } } });
   modal(n ? "Nouveau compte ou invitation" : u.name, f, acts);
 }
 function showCodes(codes, after) {
@@ -768,17 +853,17 @@ async function integrationsPage(el) {
   mount(el, h("h1", {}, "Intégrations"),
     h("div", { class: "card" }, h("div", { class: "bar" }, h("h2", {}, "Jetons d'API"), h("button", { class: "primary", on: { click: tokenEditor } }, "+ Créer un jeton")),
       h("p", { class: "muted small" }, "Un jeton donne accès à l'API REST (/api/admin/…) et au serveur MCP. Portées : lecture, écriture (rendez-vous), admin (configuration et journal). Un jeton peut être limité à certains services."),
-      tk.items.length ? h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, ["Nom", "Portées", "Dernier usage", "Expire", ""].map((x) => h("th", {}, x)))), h("tbody", {}, tk.items.map((t) => h("tr", {}, h("td", {}, t.name, h("div", { class: "muted small mono" }, t.prefix + "…")), h("td", {}, t.scopes.join(", "), t.service_ids ? h("div", { class: "muted small" }, "limité à " + t.service_ids.length + " service(s)") : null), h("td", {}, t.last_used ? fmtShortDay(t.last_used) : "jamais"), h("td", {}, t.expires_at ? fmtShortDay(t.expires_at) : "—"),
-        h("td", { class: "right" }, t.revoked ? h("span", { class: "badge cancelled" }, "révoqué") : h("button", { class: "link", on: { click: () => { if (confirm("Révoquer ce jeton ?")) run(async () => { await api("DELETE", "/api/admin/tokens/" + t.id); integrationsPage(el); }); } } }, "Révoquer"))))))) : h("p", { class: "muted" }, "Aucun jeton.")),
+      tk.items.length ? h("div", { class: "scroll" }, h("table", {}, cap("Jetons d'API"), h("thead", {}, h("tr", {}, ths(["Nom", "Portées", "Dernier usage", "Expire", ""]))), h("tbody", {}, tk.items.map((t) => h("tr", {}, h("td", {}, t.name, h("div", { class: "muted small mono" }, t.prefix + "…")), h("td", {}, t.scopes.join(", "), t.service_ids ? h("div", { class: "muted small" }, "limité à " + t.service_ids.length + " service(s)") : null), h("td", {}, t.last_used ? fmtShortDay(t.last_used) : "jamais"), h("td", {}, t.expires_at ? fmtShortDay(t.expires_at) : "—"),
+        h("td", { class: "right" }, t.revoked ? h("span", { class: "badge cancelled" }, "révoqué") : h("button", { class: "link", "aria-label": "Révoquer le jeton " + t.name, on: { click: async () => { if (await confirmBox(`Révoquer le jeton « ${t.name} » ?`, `Les applications qui utilisent ce jeton (${t.prefix}…) perdent l'accès immédiatement. Cette action est définitive.`, "Révoquer")) run(async () => { await api("DELETE", "/api/admin/tokens/" + t.id); integrationsPage(el); }); } } }, "Révoquer"))))))) : h("p", { class: "muted" }, "Aucun jeton.")),
     h("div", { class: "card" }, h("h2", {}, "Serveur MCP"), APPINFO.mcp ? [h("p", {}, "Point d'accès : ", h("code", {}, mcp)), h("p", { class: "muted small" }, "Créez un jeton, puis déclarez le serveur dans votre assistant. Exemple :"), h("pre", {}, JSON.stringify({ mcpServers: { rdv: { url: mcp, headers: { Authorization: "Bearer <jeton>" } } } }, null, 2)),
       h("p", { class: "muted small" }, "Outils : services, créneaux, rendez-vous (lire, créer, déplacer, annuler, statut), statistiques, blocage de période. Aucun e-mail n'est envoyé aux clients tant que l'assistant n'a pas demandé notify=true.")] : h("p", { class: "muted" }, "Désactivé (MCP_ENABLED=false).")),
     h("div", { class: "card" }, h("div", { class: "bar" }, h("h2", {}, "Webhooks"), wh.enabled ? h("button", { on: { click: webhookEditor } }, "+ Ajouter") : null),
-      wh.enabled ? (wh.items.length ? h("table", {}, h("tbody", {}, wh.items.map((w) => h("tr", {}, h("td", {}, w.url, h("div", { class: "muted small" }, w.events, w.failures ? ` · ${w.failures} échec(s)` : "")), h("td", { class: "right" }, h("button", { class: "link", on: { click: () => run(async () => { await api("POST", `/api/admin/webhooks/${w.id}/test`, {}); toast("Événement de test en file."); }) } }, "Tester"), " ", h("button", { class: "link", on: { click: () => run(async () => { await api("DELETE", "/api/admin/webhooks/" + w.id); integrationsPage(el); }) } }, "Supprimer")))))) : h("p", { class: "muted" }, "Aucun webhook."))
+      wh.enabled ? (wh.items.length ? h("table", {}, h("tbody", {}, wh.items.map((w) => h("tr", {}, h("td", {}, w.url, h("div", { class: "muted small" }, w.events, w.failures ? ` · ${w.failures} échec(s)` : "")), h("td", { class: "right" }, h("button", { class: "link", "aria-label": "Tester le webhook " + w.url, on: { click: () => run(async () => { await api("POST", `/api/admin/webhooks/${w.id}/test`, {}); toast("Événement de test en file."); }) } }, "Tester"), " ", h("button", { class: "link", "aria-label": "Supprimer le webhook " + w.url, on: { click: () => run(async () => { await api("DELETE", "/api/admin/webhooks/" + w.id); integrationsPage(el); }) } }, "Supprimer")))))) : h("p", { class: "muted" }, "Aucun webhook."))
         : h("p", { class: "muted" }, "Désactivés sur cette instance. Définissez WEBHOOKS_ENABLED=true pour les autoriser. Les cibles privées (réseau local) sont refusées sauf ALLOW_PRIVATE_WEBHOOKS=true.")));
 }
 function tokenEditor() {
   const f = h("form", { on: { submit: (e) => e.preventDefault() } }, field("Nom (usage)", inp("name", "", { required: true, placeholder: "Assistant IA, site web…" })),
-    h("div", {}, h("label", {}, "Portées"), chk("read", true, "read — lire rendez-vous et configuration"), chk("write", false, "write — créer, déplacer, annuler"), isAdmin() ? chk("admin", false, "admin — configuration et journal d'audit") : null),
+    h("div", { role: "group", "aria-labelledby": "tok-scopes" }, lbl("Portées", "tok-scopes"), chk("read", true, "read — lire rendez-vous et configuration"), chk("write", false, "write — créer, déplacer, annuler"), isAdmin() ? chk("admin", false, "admin — configuration et journal d'audit") : null),
     field("Limiter à des services", h("select", { name: "svc", multiple: true, size: Math.min(6, SERVICES.length || 1) }, SERVICES.map((s) => h("option", { value: s.id }, s.name))), "Aucun sélectionné = tous. Un jeton limité ne peut pas porter la portée admin."), field("Expiration (jours, vide = jamais)", inp("days", "", { type: "number", min: 1 })));
   modal("Nouveau jeton", f, [{ label: "Créer", class: "primary", run: async (dlg) => { const d = fd(f); const scopes = ["read", "write", "admin"].filter((s) => d[s]); try {
     const r = await api("POST", "/api/admin/tokens", { name: d.name, scopes, service_ids: [...f.svc.selectedOptions].map((o) => +o.value), expires_days: d.days ? +d.days : undefined });
@@ -798,8 +883,8 @@ async function auditPage(el) {
   const q = new URLSearchParams({ ...(AF.action && { action: AF.action }), ...(AF.actor && { actor: AF.actor }) });
   const r = await api("GET", "/api/admin/audit?limit=200&" + q);
   mount(el, h("div", { class: "bar" }, h("h1", {}, "Journal d'audit"), h("div", { class: "row fit" }, h("a", { class: "btn", href: "/api/admin/audit/export?format=csv&" + q }, "CSV"), h("a", { class: "btn", href: "/api/admin/audit/export?format=json&" + q }, "JSON"))),
-    h("p", { class: "muted small" }, "Chaque connexion, modification et appel d'API est tracé. Conservation : voir Personnalisation › État de l'instance. Les actions faites par jeton ou par assistant IA sont signalées."), h("div", { class: "card" }, f),
-    h("div", { class: "card scroll" }, h("table", {}, h("thead", {}, h("tr", {}, ["Date", "Acteur", "Action", "Cible", "Détail"].map((x) => h("th", {}, x)))), h("tbody", {}, r.items.map((e) => h("tr", {}, h("td", { class: "small" }, fmtShortDay(e.ts) + " " + fmt(e.ts, { hour: "2-digit", minute: "2-digit", second: "2-digit" })), h("td", {}, e.actor_label || e.actor_type, e.via_token ? h("span", { class: "badge", title: "via jeton d'API" }, "jeton") : null, e.ip ? h("div", { class: "muted small" }, e.ip) : null), h("td", { class: "mono" }, e.action), h("td", { class: "small" }, e.target_type ? `${e.target_type} #${e.target_id}` : ""), h("td", { class: "small mono" }, Object.keys(e.detail).length ? JSON.stringify(e.detail) : "")))))));
+    h("p", { class: "muted small" }, "Chaque connexion, modification et appel d'API est tracé. Conservation : voir Apparence › État de l'instance. Les actions faites par jeton ou par assistant IA sont signalées."), h("div", { class: "card" }, f),
+    h("div", { class: "card scroll" }, h("table", {}, cap("Journal d'audit"), h("thead", {}, h("tr", {}, ths(["Date", "Acteur", "Action", "Cible", "Détail"]))), h("tbody", {}, r.items.map((e) => h("tr", {}, h("td", { class: "small" }, fmtShortDay(e.ts) + " " + fmt(e.ts, { hour: "2-digit", minute: "2-digit", second: "2-digit" })), h("td", {}, e.actor_label || e.actor_type, e.via_token ? h("span", { class: "badge", title: "via jeton d'API" }, "jeton") : null, e.ip ? h("div", { class: "muted small" }, e.ip) : null), h("td", { class: "mono" }, e.action), h("td", { class: "small" }, e.target_type ? `${e.target_type} #${e.target_id}` : ""), h("td", { class: "small mono" }, Object.keys(e.detail).length ? JSON.stringify(e.detail) : "")))))));
 }
 /* ---------- À propos et mise à jour ---------- */
 const UPD_STATES = { requested: "Demande déposée", running: "Mise à jour en cours", done: "Mise à jour terminée", failed: "Échec : ancienne version rétablie", idle: "" };
@@ -815,6 +900,10 @@ async function aboutPage(el) {
   const row = (k, v) => h("tr", {}, h("th", { style: "width:14em;text-align:left" }, k), h("td", {}, v));
   const when = (ms) => ms ? fmtShortDay(ms) + " " + fmtTime(ms) : "—";
   const reload = () => aboutPage(el);
+  // dernière sauvegarde : affichée seulement si l'API la fournit (horodatage en ms, en s ou ISO)
+  const bk = u.last_backup !== undefined ? u.last_backup : u.last_backup_at !== undefined ? u.last_backup_at : u.backup && typeof u.backup === "object" ? (u.backup.last !== undefined ? u.backup.last : u.backup.last_at) : undefined;
+  const bkMs = typeof bk === "number" ? (bk < 1e11 ? bk * 1000 : bk) : typeof bk === "string" ? Date.parse(bk) : NaN;
+  const backupRow = bk === undefined ? [] : [row("Dernière sauvegarde", Number.isFinite(bkMs) && bkMs > 0 ? when(bkMs) : "Aucune sauvegarde")];
   const noRelease = !!u.error && !u.latest && /Aucune release/.test(u.error);
   const state = !u.enabled ? h("span", { class: "badge" }, "Vérification désactivée")
     : noRelease ? h("span", { class: "badge" }, "Aucune release publiée")
@@ -829,7 +918,7 @@ async function aboutPage(el) {
   mount(el, pageHead("À propos", "Version en marche et mises à jour."),
     h("div", { class: "card" }, h("table", { class: "kv" }, h("tbody", {},
       row("Version en marche", u.current), row("Schéma de base", `${u.schema} (attendu : ${u.schema_expected})`), row("Démarrage", when(u.started_at)),
-      row("Dernière version connue", u.latest || "—"), row("État", state), row("Dernière vérification", when(u.checked_at)), row("Dépôt", u.repo)))),
+      row("Dernière version connue", u.latest || "—"), row("État", state), row("Dernière vérification", when(u.checked_at)), row("Dépôt", u.repo), ...backupRow))),
     u.error && !noRelease ? notice("Dernière vérification : " + u.error, "warn") : null,
     h("div", { class: "card" }, h("h2", {}, "Mises à jour"),
       h("p", { class: "muted small" }, "Lorsque la vérification est activée, l'application interroge l'API publique de GitHub (releases/latest) au plus une fois toutes les 12 h. Rien sur votre instance n'est envoyé. Désactivée par défaut."),
@@ -845,5 +934,19 @@ async function aboutPage(el) {
     const poll = () => setTimeout(() => { if (location.hash.slice(1).split("?")[0] !== "about") return; aboutPage(el).catch(poll); }, 3000);
     poll();
   }
+}
+/* Tableaux : en-têtes de colonnes (scope) et étiquettes de cellules pour l'affichage en cartes sur petit écran (CSS « table.stack »). */
+{
+  const decorate = () => {
+    for (const tb of document.querySelectorAll("table:not([data-dec])")) {
+      tb.dataset.dec = "1"; if (tb.classList.contains("kv")) continue;
+      tb.classList.add("stack");
+      const heads = [...tb.querySelectorAll("thead th")]; heads.forEach((th) => th.setAttribute("scope", "col"));
+      if (!heads.length) continue;
+      const labels = heads.map((th) => (th.dataset.label !== undefined ? th.dataset.label : th.textContent.trim()));
+      for (const tr of tb.querySelectorAll("tbody tr")) [...tr.children].forEach((td, i) => { if (td.tagName === "TD") td.dataset.label = labels[i] || ""; });
+    }
+  };
+  new MutationObserver(decorate).observe(document.body, { childList: true, subtree: true });
 }
 I18N.init().then(boot);
