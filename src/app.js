@@ -52,7 +52,7 @@ function build(overrides = {}) {
     if (cfg.backupAuto) {
       // sauvegarde au démarrage si la dernière a plus de 24 h, puis contrôle toutes les heures (un redémarrage fréquent ne repousse plus la sauvegarde)
       const B = require("./backup");
-      if (!cfg.backupKey) process.stderr.write(JSON.stringify({ type: "backup_warning", message: "BACKUP_KEY non défini : les sauvegardes automatiques sont écrites en clair" }) + "\n");
+      if (!cfg.backupKey) process.stderr.write(JSON.stringify({ type: "backup_warning", message: "BACKUP_KEY non défini : les sauvegardes automatiques sont écrites en clair et sans le secret applicatif (.secret / APP_SECRET, à conserver séparément)" }) + "\n");
       const due = () => { const f = B.backupIfDue(app); if (f) process.stdout.write(JSON.stringify({ type: "backup", ts: new Date().toISOString(), file: require("node:path").basename(f) }) + "\n"); };
       every(3600000, due);
       setImmediate(() => { try { due(); } catch (e) { process.stderr.write(JSON.stringify({ type: "job_error", error: String(e.message) }) + "\n"); } });

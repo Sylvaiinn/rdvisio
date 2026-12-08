@@ -64,7 +64,7 @@ test("B1 : backup puis decrypt-backup donnent les mêmes comptages, sans ouvrir 
     fs.writeFileSync(out + "-wal", "x"); fs.writeFileSync(out + "-shm", "x");
     const r = cli(["decrypt-backup", file, out], { DATA_DIR: target, BACKUP_KEY: "cle-de-test-solide" });
     assert.equal(r.code, 0, r.err);
-    assert.deepEqual(fs.readdirSync(target).sort(), ["rdv.db"], "-wal/-shm supprimés, aucun .secret ni fichier temporaire créé");
+    assert.deepEqual(fs.readdirSync(target).sort(), [".secret", "rdv.db"], "-wal/-shm supprimés, .secret restauré, aucun fichier temporaire");
     db().exec("PRAGMA wal_checkpoint(TRUNCATE)");
     assert.deepEqual(counts(out), counts(path.join(t.dir, "rdv.db")));
     assert.ok(counts(out).bookings >= 2 && counts(out).users === 1);

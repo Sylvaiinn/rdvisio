@@ -141,7 +141,7 @@ function make(app, opts = {}) {
       updater_mounted: ready,
       can_update: ready && available && !!user && user.role === "owner" && !busy(),
       updater: ready ? updaterStatus() : null,
-      backup: { auto: !!cfg.backupAuto, encrypted: !!cfg.backupKey, last: require("./backup").lastBackup(cfg) }, // { at, name, encrypted } ou null
+      backup: { auto: !!cfg.backupAuto, encrypted: !!cfg.backupKey, last: require("./backup").lastBackup(cfg), secret_included: (() => { const B = require("./backup"), l = B.lastBackup(cfg); return !!l && B.hasSecret(cfg, l.name); })() }, // last : { at, name, encrypted } ou null
     };
   }
 

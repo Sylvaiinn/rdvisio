@@ -10,7 +10,7 @@ const DB_COMMANDS = ["backup", "users", "reset-password", "reset-totp", "create-
 const app = DB_COMMANDS.includes(cmd) ? require("./app").build({ port: 0 }) : null;
 const help = `Commandes :
   backup                       sauvegarde (chiffrée si BACKUP_KEY est défini)
-  decrypt-backup <fichier.db.enc> <sortie> [--force]   déchiffre une sauvegarde (BACKUP_KEY) ; refuse d'écraser une sortie existante sans --force
+  decrypt-backup <fichier.db.enc> <sortie> [--force]   déchiffre une sauvegarde (BACKUP_KEY) et restaure .secret dans DATA_DIR s'il y figure ; refuse d'écraser une sortie existante sans --force
   reset-password <email>       définit un nouveau mot de passe (lu sur l'entrée standard)
   reset-totp <email>           désactive la double authentification d'un compte
   create-owner <email> <nom>   crée un propriétaire (mot de passe lu sur l'entrée standard)
@@ -19,13 +19,18 @@ async function readLine() { let s = ""; for await (const c of process.stdin) s +
 (async () => {
   switch (cmd) {
     case "backup":
-      if (!app.cfg.backupKey) console.error("Attention : BACKUP_KEY n'est pas défini, la sauvegarde est écrite EN CLAIR (données personnelles lisibles). Définissez BACKUP_KEY pour la chiffrer.");
+      if (!app.cfg.backupKey) console.error("Attention : BACKUP_KEY n'est pas défini, la sauvegarde est écrite EN CLAIR (données personnelles lisibles) et NE CONTIENT PAS le secret applicatif (.secret / APP_SECRET : à conserver séparément). Définissez BACKUP_KEY pour la chiffrer : elle inclura alors le secret.");
       console.log(require("./backup").backup(app)); break;
     case "decrypt-backup": {
       const B = require("./backup");
       if (!args[0] || !args[1]) { console.error("Usage : decrypt-backup <fichier.db.enc> <sortie> [--force]"); process.exitCode = 1; break; }
-      try { B.restoreTo(args[0], require("node:path").resolve(args[1]), process.env.BACKUP_KEY || "", { force }); } catch (e) { if (!(e instanceof B.BackupError)) throw e; console.error(e.message); process.exitCode = 1; break; }
-      console.log("ok : " + require("node:path").resolve(args[1]) + " (les fichiers -wal et -shm de la cible ont été supprimés). Pensez aussi à restaurer .secret ou APP_SECRET d'origine."); break;
+      const out = require("node:path").resolve(args[1]);
+      let r;
+      try { r = B.restoreTo(args[0], out, process.env.BACKUP_KEY || "", { force, dataDir: process.env.DATA_DIR ? require("node:path").resolve(process.env.DATA_DIR) : require("node:path").dirname(out) }); } catch (e) { if (!(e instanceof B.BackupError)) throw e; console.error(e.message); process.exitCode = 1; break; }
+      console.log("ok : " + out + " (les fichiers -wal et -shm de la cible ont été supprimés).");
+      if (r.secret === "restored" || r.secret === "overwritten") console.log("Secret applicatif restauré dans .secret (permissions 600) : aucune autre clé à recopier.");
+      for (const n of r.notes) console.error(n);
+      break;
     }
     case "users": for (const u of app.db.prepare("SELECT id,email,role,active,totp_enabled FROM users").all()) console.log(`${u.id}\t${u.email}\t${u.role}\t${u.active ? "actif" : "inactif"}\t${u.totp_enabled ? "2FA" : "-"}`); break;
     case "reset-password": {
