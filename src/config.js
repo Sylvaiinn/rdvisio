@@ -16,7 +16,9 @@ function oidcIssuer(v) {
 
 function load() {
   const dataDir = path.resolve(env.DATA_DIR || "./data");
+  process.umask(0o077); // fichiers créés par l'application (base, journaux WAL, sauvegardes) : lisibles par le seul propriétaire
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  try { fs.chmodSync(dataDir, 0o700); } catch { /* volume monté par un autre utilisateur : on garde ses droits */ }
   // Secret applicatif : variable d'environnement, ou généré une fois et conservé (600).
   let secret = env.APP_SECRET;
   if (!secret) {
@@ -60,6 +62,7 @@ function load() {
     updateRepo: env.UPDATE_REPO || "Sylvaiinn/rdvisio",   // dépôt GitHub interrogé (si update_check est activé)
     updaterDir: env.RDV_UPDATER_DIR ? path.resolve(env.RDV_UPDATER_DIR) : "", // dossier d'échange avec le service de l'hôte (absent = bouton masqué)
     logRequests: bool(env.LOG_REQUESTS, true),
+    setupToken: env.SETUP_TOKEN || "",                     // facultatif : si défini, la création du propriétaire (écran d'installation) l'exige
   };
 }
 module.exports = { load };

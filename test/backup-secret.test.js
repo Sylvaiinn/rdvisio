@@ -37,8 +37,8 @@ test.before(async () => {
 });
 test.after(async () => { await t.stop(); fs.rmSync(bdir, { recursive: true, force: true }); });
 
-test("format v2 : en-tête RDVB2, le secret n'apparaît pas en clair dans le fichier, API secret_included", async () => {
-  assert.equal(fs.readFileSync(file).subarray(0, 5).toString(), "RDVB2");
+test("format v3 : en-tête RDVB3, le secret n'apparaît pas en clair dans le fichier, API secret_included", async () => {
+  assert.equal(fs.readFileSync(file).subarray(0, 5).toString(), "RDVB3");
   assert.ok(!fs.readFileSync(file).includes(Buffer.from(secret)));
   const u = await t.api("GET", "/api/admin/update", undefined, S);
   assert.equal(u.json.backup.secret_included, true);
@@ -64,7 +64,7 @@ test("restauration complète sur DATA_DIR vide avec la seule clé : site fonctio
     assert.equal((await t2.api("GET", "/healthz")).status, 200);
     let l = await t2.api("POST", "/api/admin/login", { email: "owner@example.org", password: PW });
     assert.equal(l.status, 401); assert.equal(l.json.totp_required, true);
-    l = await t2.api("POST", "/api/admin/login", { email: "owner@example.org", password: PW, totp: U.totpAt(totpSecret) });
+    l = await t2.api("POST", "/api/admin/login", { email: "owner@example.org", password: PW, totp: U.totpAt(totpSecret, Date.now() + 30000) }); // pas suivant : le code d'activation n'est plus rejouable
     assert.equal(l.status, 200, l.text);
   } finally { if (t2) await t2.stop(); fs.rmSync(dir, { recursive: true, force: true }); }
 });

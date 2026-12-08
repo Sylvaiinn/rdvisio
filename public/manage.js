@@ -44,7 +44,12 @@ async function cancel() {
 }
 async function erase() {
   if (!confirm(t("manage.confirm_erase"))) return;
-  try { await api("POST", `/api/public/bookings/${token}/erase`, { confirm: true }); mount(root, h("main", { class: "card" }, h("h1", {}, t("manage.erased_title")), h("p", {}, t("manage.erased_text")))); pubTitle(t("manage.erased_title"), D.name); }
+  const code = qs.get("erase");
+  try {
+    const r = await api("POST", `/api/public/bookings/${token}/erase`, code ? { confirm: true, code } : { confirm: true });
+    // sans lien de confirmation : le serveur envoie d'abord un courriel à l'adresse de la réservation
+    if (r && r.sent) { mount($("#mv"), h("div", { class: "notice", role: "status" }, h("div", {}, h("b", {}, t("manage.erase_sent_title")), h("p", {}, t("manage.erase_sent_text"))))); return; }
+    mount(root, h("main", { class: "card" }, h("h1", {}, t("manage.erased_title")), h("p", {}, t("manage.erased_text")))); pubTitle(t("manage.erased_title"), D.name); }
   catch (e) { toast(e.message, true); }
 }
 async function showSlots(focus) {

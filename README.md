@@ -94,6 +94,8 @@ Tout se règle par variables d'environnement (`.env`) ; voir `.env.example`. Les
 | `TRUST_PROXY` | nombre de relais devant l'appli (reverse proxy seul : 1 ; CDN puis reverse proxy : 2) (sinon toutes les IP vues sont celles du proxy et les limites s'appliquent à tout le monde) |
 | `SMTP_URL`, `SMTP_FROM` | envoi d'e-mails (alternative à la page **Courriels** de l'interface, qui prend le pas si elle est renseignée) ; sans SMTP les messages restent en file avec le statut `skipped` et repartent une fois le serveur configuré |
 | `BACKUP_KEY` | phrase de chiffrement des sauvegardes, qui incluent alors le secret applicatif : **la clé à conserver HORS de la machine, choisissez une phrase longue : elle protège aussi le secret applicatif** |
+| `SETUP_TOKEN` | facultatif, vide par défaut : s'il est défini, l'écran de création du propriétaire (premier démarrage) exige ce code d'installation. À utiliser dès que l'instance est joignable avant que vous ayez créé votre compte ; sans lui, le premier visiteur devient propriétaire |
+| `PW_SCRYPT_LOG2N` | facultatif (12 à 18, défaut 15) : coût scrypt des mots de passe. Le coût est inscrit dans chaque empreinte ; les anciennes sont refaites en silence à la connexion suivante. Le calcul est synchrone : chaque point de plus double le temps de blocage (≈ 100 ms à 15, ≈ 400 ms à 17) |
 | `OIDC_*` | amorçage facultatif du SSO ; la configuration se fait ensuite dans **Accès** (le secret y est chiffré en base) |
 | `MCP_ENABLED`, `WEBHOOKS_ENABLED`, `ALLOW_PRIVATE_WEBHOOKS` | interrupteurs d'intégration |
 | `AUDIT_STDOUT`, `SIEM_URL`, `SIEM_SECRET`, `AUDIT_RETENTION_DAYS`, `IP_RETENTION_DAYS` | journalisation et conservation |
@@ -104,12 +106,18 @@ Tout se règle par variables d'environnement (`.env`) ; voir `.env.example`. Les
 
 Le modèle de menace complet est dans [SECURITY.md](SECURITY.md). Points saillants :
 
-- mots de passe scrypt, 12 caractères minimum ; TOTP chiffré au repos, 8 codes de secours hachés à usage unique ; mot de passe SMTP chiffré (AES-256-GCM) ; verrouillage progressif des connexions ;
+- mots de passe scrypt (paramètres inscrits dans l'empreinte, remplacés à la connexion), 12 caractères minimum ; TOTP chiffré au repos et à usage unique (un code déjà accepté est refusé dans sa fenêtre), 8 codes de secours de 80 bits, salés, à usage unique ; mot de passe SMTP chiffré (AES-256-GCM) ;
+- connexions : délai progressif par couple adresse IP + compte (jamais de verrou global du compte, message générique) et plafond par IP ; temps de réponse identique que le compte existe ou non ;
+- les liens secrets (gestion du rendez-vous, liste d'attente, flux iCal) sont masqués dans le journal d'accès (`/booking/***`) ;
+- « Supprimer mes données » (désactivé par défaut) exige de cliquer le lien envoyé à l'adresse de la réservation (valable 1 h) : saisir une adresse ne suffit plus ;
+- un jeton d'API limité à des services reste confiné à ces services partout (création, tableau de bord, services, agendas, créneaux, MCP) et n'accède pas à la configuration globale ; l'export CSV des clients et les indisponibilités globales sont réservés aux rôles propriétaire et administrateur ;
+- base, sauvegardes et dossier de données en droits `0600` / `0700` ; sauvegardes chiffrées au format v3 (scrypt 2^17 ; les formats v1 et v2 restent lisibles) : choisissez une phrase d'au moins 16 caractères ;
+- l'écran de création du propriétaire peut être protégé par `SETUP_TOKEN` ; `Content-Type: application/json` strict, `/mcp` refuse une origine de navigateur étrangère ;
 - sessions en cookie `HttpOnly` + `SameSite=Lax` (`__Host-` en HTTPS), jeton CSRF et contrôle d'origine sur toute écriture ;
 - CSP stricte sans script ni style en ligne, `X-Frame-Options`, HSTS, `Referrer-Policy: no-referrer` (les liens clients contiennent un secret) ;
 - page de réservation : champ piège, ticket signé HMAC à usage unique avec délai minimal, quotas par IP, par service et par adresse e-mail ;
 - jetons d'API hachés (SHA-256), affichés une seule fois, avec portées `read` / `write` / `admin`, expiration et restriction à des services ; création de jetons, d'utilisateurs : session web uniquement ;
-- webhooks signés `HMAC-SHA256` sur `timestamp.corps`, cibles privées refusées (SSRF), pas de redirection suivie ;
+- webhooks signés `HMAC-SHA256` sur `timestamp.corps`, cibles privées refusées (SSRF : toutes plages réservées, IPv6 mappées ou embarquées), connexion épinglée sur l'adresse vérifiée (pas de seconde résolution DNS), pas de redirection suivie ;
 - SSO rattaché à « fournisseur:sub », jamais à l'adresse e-mail : une personne qui a déjà un compte local le rattache explicitement avec son mot de passe (et sa 2FA) ; Google ne donne jamais le rôle administrateur ;
 - conteneur non root, système de fichiers en lecture seule, capacités retirées, aucune dépendance tierce.
 

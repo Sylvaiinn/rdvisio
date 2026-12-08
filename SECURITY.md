@@ -23,7 +23,7 @@
 
 ## Limites connues
 
-- Le TOTP n'a pas de codes de secours : prévoyez un second propriétaire ou l'accès CLI (`reset-totp`).
+- Le TOTP dispose de 8 codes de secours à usage unique ; prévoyez malgré tout un second propriétaire ou l'accès CLI (`reset-totp`).
 - La limitation de débit est en mémoire : elle repart de zéro au redémarrage et ne se partage pas entre instances.
 - L'`id_token` OIDC est contrôlé (émetteur, audience, nonce, expiration) mais sa signature n'est pas vérifiée : il provient directement du point de terminaison par TLS (OIDC Core §3.1.3.7).
 - Les notes saisies par les clients sont stockées en clair dans SQLite : chiffrez le disque de l'hôte pour les données sensibles. L'application n'est pas certifiée hébergeur de données de santé.

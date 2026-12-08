@@ -52,7 +52,9 @@ function make(app) {
     stats: (a, c) => bookings.stats(+a.from || Date.now() - 30 * 864e5, +a.to || Date.now(), c.token.serviceIds),
     create_booking: (a, c, ctx) => {
       guardService(c.token, a.serviceId);
-      return bookings.create(ctx, { ...a, provider: a.resource }, { source: "mcp", force: !!a.force, notify: a.notify === true }).booking;
+      // liste blanche des champs : l'appelant ne fournit jamais l'objet « service »
+      const input = { serviceId: a.serviceId, start: a.start, name: a.name, email: a.email, phone: a.phone, notes: a.notes, seats: a.seats, answers: a.answers, provider: a.resource, resourceId: a.resourceId, lang: a.lang, clientTz: a.clientTz };
+      return bookings.create(ctx, input, { source: "mcp", force: !!a.force, notify: a.notify === true, allowedServices: c.token.serviceIds }).booking;
     },
     move_booking: (a, c, ctx) => { getBooking(c.token, a.id); return bookings.move(ctx, +a.id, a.start, { force: !!a.force, notify: a.notify === true }); },
     cancel_booking: (a, c, ctx) => { getBooking(c.token, a.id); return bookings.cancel(ctx, +a.id, a.reason || "", { notify: a.notify === true }); },
@@ -105,6 +107,8 @@ function make(app) {
     router.post("/mcp", async (c) => {
       if (!app.cfg.mcp) throw new U.HttpError(404, "Introuvable.");
       if (!/^Bearer /i.test(c.headers.authorization || "")) { c.setHeaders["www-authenticate"] = 'Bearer realm="rdv"'; throw new U.HttpError(401, "Jeton d'API requis (Authorization: Bearer)."); }
+      // un navigateur envoie toujours Origin : une page étrangère (ou un DNS rebinding) n'atteint pas le MCP ; les clients non navigateur n'en envoient pas
+      if (c.headers.origin && !auth.sameOrigin(c)) throw new U.HttpError(403, "Origine refusée.");
       auth.resolve(c);
       if (!c.token) throw new U.HttpError(401, "Jeton invalide.");
       if (!app.limiter.hit("mcp:" + c.token.id, 300, 60000)) throw new U.HttpError(429, "Trop de requêtes.");

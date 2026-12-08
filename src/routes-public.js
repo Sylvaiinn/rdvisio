@@ -70,7 +70,7 @@ function register(app, router) {
     c.json(200, {
       lang: c.lang, langs: I.langs(), name: brandName(), tagline: app.L.text("tagline", c.lang), logo_url: app.brand.logoUrl(), color: s.brand_color, tz: s.tz, locale: s.locale, vocab: app.L.vocab(c.lang), footer: s.footer, legal_url: s.legal_url,
       enabled: s.public_enabled, email: !!app.mail.smtpConfig(), powered_by: s.show_powered_by, sms: !!s.sms_enabled, waitlist: s.waitlist_enabled, services, ticket: ticket(),
-      needs_setup: num(db.prepare("SELECT COUNT(*) c FROM users").get().c) === 0,
+      needs_setup: num(db.prepare("SELECT COUNT(*) c FROM users").get().c) === 0, setup_token_required: !!cfg.setupToken,
       auth: { local: cfg.localAuth, providers: app.sso.publicProviders() },
     });
   });
@@ -110,7 +110,7 @@ function register(app, router) {
       // offre d'un inscrit qui avait choisi un prestataire : la place est réservée sur cet agenda (si toujours proposé)
       if (provider === undefined && hold.resource_id != null) { try { slots.provider(s, hold.resource_id); provider = hold.resource_id; } catch { /* plus proposé : réservation sans préférence */ } }
     }
-    const r = bookings.create({ actorType: "public", ip: c.ip, label: String(b.email || "").toLowerCase() }, { service: s, start: b.start, name: b.name, email: b.email, phone: b.phone, notes: b.notes, answers: b.answers, seats: b.seats, provider, lang: I.normalize(b.lang) || c.lang, clientTz: b.client_tz, smsConsent: b.sms_consent === true }, { source: "public", holdId });
+    const r = bookings.create({ actorType: "public", ip: c.ip, label: String(b.email || "").toLowerCase() }, { start: b.start, name: b.name, email: b.email, phone: b.phone, notes: b.notes, answers: b.answers, seats: b.seats, provider, lang: I.normalize(b.lang) || c.lang, clientTz: b.client_tz, smsConsent: b.sms_consent === true }, { source: "public", holdId, serviceRow: s });
     c.json(201, { ref: r.booking.ref, token: r.token, manage_url: `${cfg.publicUrl}/booking/${r.token}`, booking: pubBooking(r.booking), message: app.L.text("confirm_text", r.booking.lang) });
   });
 
@@ -153,6 +153,17 @@ function register(app, router) {
     if (!settings.get("rgpd_self_erase")) throw new U.HttpError(403, "err.erase_disabled");
     if (!limiter.hit("erase:ip:" + c.ip, 5, 3600000)) throw new U.HttpError(429, "err.too_many_requests_later");
     if (!(c.body || {}).confirm) throw new U.HttpError(400, "err.confirm_required");
+    const code = String((c.body || {}).code || "");
+    if (!code) {
+      // étape 1 : preuve de propriété. Rien n'est effacé ; un lien à usage limité part vers l'adresse de la réservation
+      if (!app.mail.smtpConfig()) throw new U.HttpError(409, "err.erase_no_mail");
+      if (!limiter.hit("erase:mail:" + raw.email.toLowerCase(), 3, 3600000)) throw new U.HttpError(429, "err.too_many_requests_later");
+      app.mail.eraseConfirm(raw.email, raw.lang, `${cfg.publicUrl}/booking/${c.params.token}?erase=${app.rgpd.eraseToken(raw.email)}`);
+      app.audit.log({ actorType: "public", ip: c.ip, label: raw.email.toLowerCase() }, "rgpd.erase_requested", { type: "booking", id: raw.id }, { source: "client" });
+      return c.json(202, { ok: true, sent: true });
+    }
+    // étape 2 : le jeton prouve que l'auteur lit les courriels de cette adresse
+    if (!app.rgpd.checkEraseToken(code, raw.email)) throw new U.HttpError(403, "err.erase_link_invalid");
     const r = app.rgpd.erase({ actorType: "public" }, raw.email, { source: "client" });
     c.json(200, { ok: true, mode: r.mode, bookings: r.bookings });
   });

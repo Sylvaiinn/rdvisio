@@ -223,11 +223,11 @@ test("TOTP : activation puis connexion en deux temps", async () => {
   r = await post("/api/admin/me/totp/enable", { code: "000000" }, S); assert.equal(r.status, 400);
   r = await post("/api/admin/me/totp/enable", { code: U.totpAt(secret) }, S); assert.equal(r.status, 200);
   const rc = r.json.recovery_codes;
-  assert.equal(rc.length, 8); assert.match(rc[0], /^[0-9a-f]{5}-[0-9a-f]{5}$/);
+  assert.equal(rc.length, 8); assert.match(rc[0], /^[0-9a-f]{5}(-[0-9a-f]{5}){3}$/);
   assert.ok(!t.app.db.prepare("SELECT recovery FROM users WHERE id=1").get().recovery.includes(rc[0]), "codes de secours hachés");
   r = await post("/api/admin/login", { email: "o@example.org", password: "Un-mot-de-passe-solide-42" });
   assert.equal(r.status, 401); assert.equal(r.json.totp_required, true);
-  r = await post("/api/admin/login", { email: "o@example.org", password: "Un-mot-de-passe-solide-42", totp: U.totpAt(secret) });
+  r = await post("/api/admin/login", { email: "o@example.org", password: "Un-mot-de-passe-solide-42", totp: U.totpAt(secret, Date.now() + 30000) }); // le code d'activation n'est plus rejouable
   assert.equal(r.status, 200);
   assert.ok(!t.app.db.prepare("SELECT totp_secret FROM users WHERE id=1").get().totp_secret.includes(secret), "secret chiffré au repos");
   r = await post("/api/admin/login", { email: "o@example.org", password: "Un-mot-de-passe-solide-42", totp: rc[0] });

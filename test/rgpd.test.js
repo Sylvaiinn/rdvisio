@@ -186,13 +186,14 @@ test("suppression côté client : désactivée par défaut, refus si rendez-vous
   const day = nextWeekday(3);
   const sl = (await t.api("GET", `/api/public/services/${service.slug}/slots?from=${day}&days=1`)).json.slots[0];
   const f = await t.api("POST", "/api/admin/bookings", { serviceId: service.id, start: sl.start, name: "Self", email: "self@example.org", notify: false }, S);
-  r = await t.api("POST", `/api/public/bookings/${past.token}/erase`, { confirm: true });
+  const code = t.app.rgpd.eraseToken("self@example.org"); // preuve de propriété (lien reçu par courriel)
+  r = await t.api("POST", `/api/public/bookings/${past.token}/erase`, { confirm: true, code });
   assert.equal(r.status, 409); assert.match(r.json.error, /annulez/i);
   assert.equal(row(past.id).email, "self@example.org");
   r = await t.api("POST", `/api/public/bookings/${past.token}/erase`, {});
   assert.equal(r.status, 400);
   await t.api("POST", `/api/admin/bookings/${f.json.booking.id}/cancel`, { notify: false }, S);
-  r = await t.api("POST", `/api/public/bookings/${past.token}/erase`, { confirm: true });
+  r = await t.api("POST", `/api/public/bookings/${past.token}/erase`, { confirm: true, code });
   assert.equal(r.status, 200); assert.equal(r.json.mode, "anonymize");
   assert.equal(count("SELECT COUNT(*) c FROM bookings WHERE email='self@example.org'"), 0);
   assert.equal((await t.api("GET", `/api/public/bookings/${past.token}`)).status, 404);

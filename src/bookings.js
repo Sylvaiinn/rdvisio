@@ -47,7 +47,10 @@ function make(app) {
 
   /** Crée une réservation. Retourne { booking, token }. */
   function create(ctx, input, opts = {}) {
-    const service = typeof input.service === "object" ? input.service : getService.get(input.serviceId);
+    // Le service vient de la base (serviceId) ou d'un appel interne de confiance (opts.serviceRow) : jamais d'un objet fourni dans le corps de la requête.
+    const service = opts.serviceRow || getService.get(Number.isInteger(+input.serviceId) ? +input.serviceId : -1);
+    // jeton limité à des services : la restriction est appliquée ici, quel que soit l'appelant (REST, MCP)
+    if (service && opts.allowedServices && !opts.allowedServices.includes(service.id)) throw new U.HttpError(404, "err.service_not_found");
     if (!service || !service.active) throw new U.HttpError(404, "err.service_not_found");
     const name = U.cleanStrict(input.name, 120, "err.name_too_long");
     if (name.length < 2) throw new U.HttpError(400, "err.name_required");

@@ -11,19 +11,45 @@ function safeEqual(a, b) {
   return crypto.timingSafeEqual(x, y);
 }
 
-/* ---------- mots de passe (scrypt) ---------- */
+/* ---------- mots de passe (scrypt) ----------
+ * Format courant : scrypt$N$r$p$sel$hash (paramètres versionnés dans le hash). Ancien format lu : scrypt$sel$hash (N=16384, r=8, p=1) ;
+ * needsRehash() le signale pour que la connexion le remplace de façon transparente. */
+// Coût par défaut N=2^15 (32 Mio, ≈ 100 ms) : le calcul est synchrone et bloque la boucle d'événements. PW_SCRYPT_LOG2N (12 à 18) le relève ; les anciens hachés sont refaits à la connexion.
+const PW_LOG2N = Math.min(18, Math.max(12, Math.floor(+process.env.PW_SCRYPT_LOG2N) || 15));
+const PW_PARAMS = { N: 2 ** PW_LOG2N, r: 8, p: 1 };
+const scryptOpts = (N, r, p) => ({ N, r, p, maxmem: 256 * 1024 * 1024 });
 function hashPassword(pw) {
-  const salt = crypto.randomBytes(16);
-  const h = crypto.scryptSync(pw, salt, 64, { N: 16384, r: 8, p: 1 });
-  return `scrypt$${salt.toString("base64")}$${h.toString("base64")}`;
+  const salt = crypto.randomBytes(16), { N, r, p } = PW_PARAMS;
+  const h = crypto.scryptSync(pw, salt, 64, scryptOpts(N, r, p));
+  return `scrypt$${N}$${r}$${p}$${salt.toString("base64")}$${h.toString("base64")}`;
+}
+function parsePw(stored) {
+  const a = String(stored || "").split("$");
+  if (a[0] !== "scrypt") return null;
+  if (a.length === 3) return { N: 16384, r: 8, p: 1, salt: a[1], hash: a[2], legacy: true };
+  if (a.length !== 6) return null;
+  const N = +a[1], r = +a[2], p = +a[3];
+  // bornes : un hash altéré ne doit pas pouvoir demander une mémoire démesurée
+  if (!Number.isInteger(N) || N < 1024 || N > 1 << 20 || (N & (N - 1)) || !Number.isInteger(r) || r < 1 || r > 16 || !Number.isInteger(p) || p < 1 || p > 16) return null;
+  return { N, r, p, salt: a[4], hash: a[5], legacy: false };
 }
 function verifyPassword(pw, stored) {
-  if (!stored) return false;
-  const [kind, s, h] = stored.split("$");
-  if (kind !== "scrypt") return false;
-  const calc = crypto.scryptSync(pw, Buffer.from(s, "base64"), 64, { N: 16384, r: 8, p: 1 });
-  return crypto.timingSafeEqual(calc, Buffer.from(h, "base64"));
+  const x = parsePw(stored);
+  if (!x) return false;
+  try {
+    const want = Buffer.from(x.hash, "base64");
+    const calc = crypto.scryptSync(pw, Buffer.from(x.salt, "base64"), want.length || 64, scryptOpts(x.N, x.r, x.p));
+    return want.length === calc.length && crypto.timingSafeEqual(calc, want);
+  } catch { return false; }
 }
+/** Vrai si le hash n'utilise pas les paramètres courants (à remplacer après une vérification réussie). */
+function needsRehash(stored) {
+  const x = parsePw(stored);
+  return !!x && (x.legacy || x.N !== PW_PARAMS.N || x.r !== PW_PARAMS.r || x.p !== PW_PARAMS.p);
+}
+let dummyPw = null;
+/** Hash factice aux paramètres courants : sert à égaliser le temps de réponse quand le compte n'existe pas ou n'a pas de mot de passe. */
+function dummyVerify(pw) { if (!dummyPw) dummyPw = hashPassword("dummy-" + crypto.randomBytes(8).toString("hex")); return verifyPassword(pw, dummyPw) && false; }
 function passwordProblem(pw) {
   if (typeof pw !== "string" || pw.length < 12) return "Le mot de passe doit faire au moins 12 caractères.";
   if (pw.length > 200) return "Mot de passe trop long.";
@@ -59,12 +85,15 @@ function totpAt(secret, t = Date.now()) {
   const n = ((h[o] & 0x7f) << 24) | (h[o + 1] << 16) | (h[o + 2] << 8) | h[o + 3];
   return String(n % 1000000).padStart(6, "0");
 }
-function totpVerify(secret, code, t = Date.now()) {
+/** Pas TOTP (compteur de 30 s) auquel le code correspond (fenêtre ±1), ou null. */
+function totpStep(secret, code, t = Date.now()) {
   code = String(code || "").replace(/\s/g, "");
-  if (!/^\d{6}$/.test(code)) return false;
-  for (const d of [-1, 0, 1]) if (safeEqual(totpAt(secret, t + d * 30000), code)) return true;
-  return false;
+  if (!/^\d{6}$/.test(code)) return null;
+  let hit = null;
+  for (const d of [-1, 0, 1]) if (safeEqual(totpAt(secret, t + d * 30000), code)) hit = Math.floor(t / 30000) + d;
+  return hit;
 }
+function totpVerify(secret, code, t = Date.now()) { return totpStep(secret, code, t) !== null; }
 const newTotpSecret = () => b32enc(crypto.randomBytes(20));
 
 /* ---------- chiffrement symétrique (secrets au repos) ---------- */
@@ -156,4 +185,4 @@ class HttpError extends Error {
 }
 const csvCell = (v) => { let s = String(v ?? ""); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return /[",\n\r;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 
-module.exports = { b64u, rand, sha256, hmac, safeEqual, hashPassword, verifyPassword, passwordProblem, totpAt, totpVerify, newTotpSecret, b32enc, b32dec, encrypt, decrypt, tryDecrypt, localParts, tzOffsetMin, zonedToUtc, validTz, dateStr, parseDate, addDays, weekdayOf, pad, validEmail, clean, esc, HttpError, csvCell, cleanStrict, asciiEmail };
+module.exports = { b64u, rand, sha256, hmac, safeEqual, hashPassword, verifyPassword, needsRehash, dummyVerify, totpStep, passwordProblem, totpAt, totpVerify, newTotpSecret, b32enc, b32dec, encrypt, decrypt, tryDecrypt, localParts, tzOffsetMin, zonedToUtc, validTz, dateStr, parseDate, addDays, weekdayOf, pad, validEmail, clean, esc, HttpError, csvCell, cleanStrict, asciiEmail };

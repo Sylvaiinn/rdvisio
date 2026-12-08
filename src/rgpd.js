@@ -120,6 +120,18 @@ function make(app) {
     return { ...counts, total: counts.bookings + counts.waitlist + counts.mails };
   }
 
-  return { purge, person, brief, exportPerson, erase };
+  /** Preuve de propriété de l'adresse pour « supprimer mes données » : jeton signé (adresse + échéance), envoyé uniquement à cette adresse. Sans état en base. */
+  const ERASE_TTL = 3600000;
+  function eraseToken(email, now = Date.now()) {
+    const payload = U.b64u(JSON.stringify({ e: lc(email), x: now + ERASE_TTL }));
+    return payload + "." + U.hmac(app.cfg.secret, "erase:" + payload);
+  }
+  function checkEraseToken(code, email, now = Date.now()) {
+    const [payload, sig] = String(code || "").split(".");
+    if (!payload || !sig || !U.safeEqual(sig, U.hmac(app.cfg.secret, "erase:" + payload))) return false;
+    try { const o = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")); return o.e === lc(email) && o.x > now; } catch { return false; }
+  }
+
+  return { purge, person, brief, exportPerson, erase, eraseToken, checkEraseToken };
 }
 module.exports = { make };

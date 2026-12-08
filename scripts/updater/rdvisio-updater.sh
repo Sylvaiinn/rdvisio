@@ -8,6 +8,12 @@
 # .env → docker compose up -d → contrôle de santé → retour à l'ancienne image en cas d'échec.
 # L'avancement est écrit dans EXCHANGE_DIR/status.json (lu par la page « À propos »).
 #
+# SÉCURITÉ : EXCHANGE_DIR est inscriptible par le conteneur (uid 1000), donc NON FIABLE alors que ce script tourne en root.
+# Jamais de lien symbolique suivi : request.json est lu avec O_NOFOLLOW (fichier régulier, taille bornée), status.json est
+# écrit via un fichier temporaire créé par le script lui-même (nom aléatoire, O_EXCL|O_NOFOLLOW, droits posés sur le
+# descripteur et non sur un chemin) puis renommé (rename remplace un lien sans le suivre). Aucun chmod sur un chemin du
+# dossier d'échange, aucun fichier intermédiaire dedans (la réponse de GitHub reste en variable).
+#
 # Configuration : /etc/rdvisio-updater.conf (shell, voir rdvisio-updater.conf.example). Dépendances : bash,
 # curl, python3, flock, docker (+ plugin compose). Exécuté en root par systemd.
 set -uo pipefail
@@ -33,28 +39,46 @@ ENVF="$COMPOSE_DIR/.env"
 log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*"; }
 
 status() {  # état message [version]
-  python3 - "$STATUS" "$1" "$2" "${3:-${VERSION:-}}" <<'PY'
-import json, os, sys, time
-path, state, msg, ver = sys.argv[1:5]
-tmp = path + ".tmp"
-with open(tmp, "w", encoding="utf-8") as f:
-    json.dump({"state": state, "version": ver, "message": msg, "updated_at": int(time.time() * 1000)}, f, ensure_ascii=False)
-os.chmod(tmp, 0o644)
-os.replace(tmp, path)
+  python3 - "$EXCHANGE_DIR" "$1" "$2" "${3:-${VERSION:-}}" <<'PY'
+import json, os, secrets, sys, time
+d, state, msg, ver = sys.argv[1:5]
+data = json.dumps({"state": state, "version": ver, "message": msg, "updated_at": int(time.time() * 1000)}, ensure_ascii=False).encode()
+NOFOLLOW = os.O_NOFOLLOW
+dfd = os.open(d, os.O_RDONLY | os.O_DIRECTORY)
+try:
+    tmp = ".status-" + secrets.token_hex(8) + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | NOFOLLOW, 0o644, dir_fd=dfd)   # créé par nous, jamais un fichier existant
+    try:
+        os.fchmod(fd, 0o644)            # sur le descripteur : pas de chemin que le conteneur pourrait détourner
+        os.write(fd, data)
+    finally:
+        os.close(fd)
+    os.rename(tmp, "status.json", src_dir_fd=dfd, dst_dir_fd=dfd)   # remplace l'entrée (même un lien) sans la suivre
+finally:
+    os.close(dfd)
 PY
 }
 fail() { log "ÉCHEC : $*"; status failed "$*"; exit 1; }
 
 [ -d "$EXCHANGE_DIR" ] || exit 0
-[ -f "$REQ" ] || exit 0                                   # rien à faire (cas courant, silencieux)
+# rien à faire (cas courant, silencieux). Un lien symbolique n'est jamais une demande : on retire le lien lui-même (rm ne le suit pas) ;
+# un dossier ou un fichier spécial est ignoré.
+if [ -L "$REQ" ]; then rm -f -- "$REQ"; exit 0; fi
+[ -f "$REQ" ] || exit 0
 exec 9>"$LOCK" && flock -n 9 || exit 0                    # une seule instance à la fois
 
 # --- lecture de la demande (consommée tout de suite : pas de rejeu) ---------------------------------------
 VERSION=$(python3 - "$REQ" <<'PY'
-import json, re, sys
+import json, os, re, stat, sys
 try:
-    r = json.load(open(sys.argv[1]))
-    v = str(r.get("version", ""))
+    fd = os.open(sys.argv[1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)   # refuse un lien symbolique
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode): raise ValueError
+        raw = os.read(fd, 4097)
+    finally:
+        os.close(fd)
+    if len(raw) > 4096: raise ValueError
+    v = str(json.loads(raw.decode("utf-8")).get("version", ""))
     print(v if re.fullmatch(r"\d+\.\d+\.\d+", v) else "")
 except Exception:
     print("")
@@ -66,7 +90,8 @@ log "demande reçue : $VERSION"
 status running "Vérification de la demande…"
 
 # --- 1. la version demandée est-elle bien la dernière release ? (on ne croit pas le conteneur) ------------
-python3 - "$GITHUB_API" "$REPO" >"$EXCHANGE_DIR/.latest" 2>&1 <<'PY' || true
+LATEST=$(python3 - "$GITHUB_API" "$REPO" 2>&1 <<'PY' | head -1
+
 import re, sys, subprocess
 api, repo = sys.argv[1:3]
 if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
@@ -85,7 +110,7 @@ try:
 except Exception:
     print("ERR réponse GitHub illisible")
 PY
-LATEST=$(head -1 "$EXCHANGE_DIR/.latest"); rm -f "$EXCHANGE_DIR/.latest"
+) || true
 case "$LATEST" in ERR*) fail "impossible de vérifier la dernière release (${LATEST#ERR })" ;; esac
 [ "$LATEST" = "$VERSION" ] || fail "refusée : la version demandée ($VERSION) n'est pas la dernière release ($LATEST)"
 

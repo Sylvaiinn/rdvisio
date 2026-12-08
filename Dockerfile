@@ -5,7 +5,7 @@ WORKDIR /app
 COPY package.json ./
 COPY src ./src
 COPY public ./public
-RUN chmod -R a+rX /app && mkdir /data && chown node:node /data
+RUN chmod -R a+rX /app && install -d -o node -g node -m 700 /data
 USER node
 VOLUME /data
 EXPOSE 3000

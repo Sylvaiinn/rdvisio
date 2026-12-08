@@ -200,6 +200,11 @@ function make(app) {
       send(w.email, plain(lang, I.t(lang, "wlm.expired.subject", vars), [I.t(lang, "wlm.expired.body", vars), ...provLine], { actions: unsubAction }), "waitlist");
     }
   }
+  /** Courriel de preuve de propriété pour « supprimer mes données » : le lien n'est envoyé qu'à l'adresse concernée. */
+  function eraseConfirm(email, lang, link) {
+    lang = L.pick(lang);
+    send(email, plain(lang, I.t(lang, "erm.subject", { brand: brand() }), [I.t(lang, "erm.body", { brand: brand() })], { actions: [{ label: I.t(lang, "erm.button"), url: link, primary: true }] }), "erase");
+  }
   /** Compatibilité : délègue à la liste d'attente v2. */
   function notifyWaitlist(raw) { return app.waitlist.onFreed(raw); }
 
@@ -245,6 +250,6 @@ function make(app) {
   }
   function purge() { db.prepare("DELETE FROM outbox WHERE created_at < ?").run(Date.now() - 30 * 864e5); }
 
-  return { smtpConfig, smtpUnreadable, requeueSkipped: () => db.prepare("UPDATE outbox SET status='pending', last_error=NULL WHERE status='skipped' AND created_at > ?").run(Date.now() - 3 * 864e5).changes, compose, plain, template, values, detailRows, layoutOpts, bookingConfirmation, bookingPending, paymentExtra, bookingCancelled, bookingMoved, bookingClosureNotice, notifyWaitlist, waitlistMail, reminders, flush, ics, icsFeed, queue, purge, pending: () => num(db.prepare("SELECT COUNT(*) c FROM outbox WHERE status='pending'").get().c) };
+  return { smtpConfig, smtpUnreadable, requeueSkipped: () => db.prepare("UPDATE outbox SET status='pending', last_error=NULL WHERE status='skipped' AND created_at > ?").run(Date.now() - 3 * 864e5).changes, compose, plain, template, values, detailRows, layoutOpts, bookingConfirmation, bookingPending, paymentExtra, bookingCancelled, bookingMoved, bookingClosureNotice, notifyWaitlist, waitlistMail, eraseConfirm, reminders, flush, ics, icsFeed, queue, purge, pending: () => num(db.prepare("SELECT COUNT(*) c FROM outbox WHERE status='pending'").get().c) };
 }
 module.exports = { make };

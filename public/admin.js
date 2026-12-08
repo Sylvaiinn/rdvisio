@@ -151,7 +151,7 @@ function linkScreen(cfg, pend) {
     h("div", { class: "login-head" }, h("img", { src: "/static/logo.svg", alt: "", class: "logo" }), h("h1", {}, "Rattacher votre compte"),
       h("p", { class: "muted" }, `Un compte local existe déjà pour ${pend.email}. Confirmez qu'il est à vous avec son mot de passe : la connexion ${pend.provider === "google" ? "Google" : "SSO"} sera ensuite reliée à ce compte.`)),
     field("Mot de passe du compte local", inp("password", "", { type: "password", required: true, autocomplete: "current-password" })),
-    h("div", { class: "totp hidden" }, field("Code à deux facteurs", inp("totp", "", { inputMode: "numeric", autocomplete: "one-time-code", maxLength: 8 }))),
+    h("div", { class: "totp hidden" }, field("Code à deux facteurs", inp("totp", "", { inputMode: "numeric", autocomplete: "one-time-code", maxLength: 30 }))),
     errBox, h("div", { class: "mt" }, h("button", { class: "primary big", type: "submit" }, "Rattacher et se connecter")),
     h("p", { class: "muted small mt" }, h("a", { href: "/admin" }, "Annuler")));
   const submit = authSubmit(f, errBox, (d) => api("POST", "/api/admin/sso/link", d), true);
@@ -165,10 +165,10 @@ function loginScreen(cfg) {
     h("div", { class: "login-head" }, h("img", { src: (!setup && cfg.logo_url) || "/static/logo.svg", alt: "", class: "logo" }), h("h1", {}, setup ? "Bienvenue sur Rdvisio" : cfg.name), h("p", { class: "muted" }, setup ? "Créez le compte propriétaire. Il pourra ensuite ajouter son équipe." : "Connectez-vous pour gérer vos rendez-vous.")),
     err ? notice((Object.hasOwn(AUTH_ERRORS, err) && AUTH_ERRORS[err]) || "Échec de la connexion.", "err") : null,
     !setup && cfg.auth.providers.length ? [providerRow(cfg.auth.providers), h("div", { class: "or" }, h("span", {}, "ou avec un mot de passe"))] : null,
-    setup ? [field("Nom de l'établissement", inp("brand_name", "", { maxLength: 80, placeholder: "Cabinet Dupont" })), field("Votre nom", inp("name", "", { required: true }))] : null,
+    setup ? [field("Nom de l'établissement", inp("brand_name", "", { maxLength: 80, placeholder: "Cabinet Dupont" })), field("Votre nom", inp("name", "", { required: true })), cfg.setup_token_required ? field("Code d'installation", inp("setup_token", "", { type: "password", required: true, autocomplete: "off" }), "Valeur de la variable SETUP_TOKEN du serveur.") : null] : null,
     field("E-mail", inp("email", "", { type: "email", required: true, autocomplete: "username" })),
     (setup ? pwField : field)("Mot de passe", inp("password", "", { type: "password", required: true, autocomplete: setup ? "new-password" : "current-password", minLength: setup ? 12 : 1 }), setup ? "12 caractères minimum, lettres et chiffres." : null),
-    !setup ? h("div", { class: "totp hidden" }, field("Code à deux facteurs", inp("totp", "", { inputMode: "numeric", autocomplete: "one-time-code", maxLength: 8 }))) : null,
+    !setup ? h("div", { class: "totp hidden" }, field("Code à deux facteurs", inp("totp", "", { inputMode: "numeric", autocomplete: "one-time-code", maxLength: 30 }))) : null,
     errBox, h("div", { class: "mt" }, h("button", { class: "primary big", type: "submit" }, setup ? "Créer le compte" : "Se connecter")));
   const submit = authSubmit(f, errBox, (d) => (setup ? api("POST", "/api/admin/setup", d) : api("POST", "/api/admin/login", d)), setup);
   mount(root, h("main", { class: "card login", id: "main" }, f));

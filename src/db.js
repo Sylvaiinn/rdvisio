@@ -170,6 +170,9 @@ ALTER TABLE resources ADD COLUMN photo_hash TEXT;
 ALTER TABLE bookings ADD COLUMN resource_chosen INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE waitlist ADD COLUMN resource_id INTEGER REFERENCES resources(id) ON DELETE SET NULL;
 `,
+`
+ALTER TABLE users ADD COLUMN totp_last_step INTEGER;
+`,
 ];
 
 function open(file) {
@@ -182,6 +185,8 @@ function open(file) {
     catch (e) { db.exec("ROLLBACK"); throw e; }
     v++;
   }
+  // base et journaux WAL : lisibles par le seul propriétaire (la base contient des données personnelles et des empreintes)
+  for (const sfx of ["", "-wal", "-shm"]) { try { require("node:fs").chmodSync(file + sfx, 0o600); } catch { /* absent ou non modifiable */ } }
   return db;
 }
 function tx(db, fn) {

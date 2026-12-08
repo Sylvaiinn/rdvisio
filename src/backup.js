@@ -4,15 +4,19 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 
 const DAY = 86400000;
+/** Dérivation de la clé : v1/v2 = scrypt par défaut (N=2^14) ; v3 = N=2^17, r=8, p=1 (128 Mio). */
+const KDF = { RDVB1: { N: 16384, r: 8, p: 1 }, RDVB2: { N: 16384, r: 8, p: 1 }, RDVB3: { N: 131072, r: 8, p: 1 } };
+const deriveKey = (key, salt, magic) => { const { N, r, p } = KDF[magic]; return crypto.scryptSync(key, salt, 32, { N, r, p, maxmem: 512 * 1024 * 1024 }); };
 const FILE_RE = /^rdv-.*\.db(\.enc)?$/;
 /** Horodatage à la milliseconde : 20261208T101530123Z. */
 const stampOf = () => new Date().toISOString().replace(/[-:]/g, "").replace(/\.(\d+)Z/, "$1Z");
 
-/** Copie cohérente de la base (VACUUM INTO). Avec BACKUP_KEY : enveloppe chiffrée AES-256-GCM « RDVB2 » contenant la base ET le secret applicatif ;
+/** Copie cohérente de la base (VACUUM INTO). Avec BACKUP_KEY : enveloppe chiffrée AES-256-GCM « RDVB3 » (v2 + scrypt plus coûteux ; v1 et v2 restent lisibles) contenant la base ET le secret applicatif ;
  *  sans clé : base seule, en clair, jamais le secret. Retourne le chemin du fichier. */
 function backup(app) {
   const { cfg, db } = app;
   fs.mkdirSync(cfg.backupDir, { recursive: true, mode: 0o700 });
+  if (cfg.backupDir === path.join(cfg.dataDir || "", "backups")) { try { fs.chmodSync(cfg.backupDir, 0o700); } catch { /* sans gravité */ } }
   const ext = cfg.backupKey ? ".db.enc" : ".db";
   let stamp = stampOf(), out = path.join(cfg.backupDir, `rdv-${stamp}${ext}`);
   for (let n = 1; fs.existsSync(out); n++) out = path.join(cfg.backupDir, `rdv-${stamp}-${n}${ext}`); // jamais d'écrasement, même dans la même milliseconde
@@ -21,12 +25,12 @@ function backup(app) {
     db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`);
     if (cfg.backupKey) {
       const salt = crypto.randomBytes(16), iv = crypto.randomBytes(12);
-      const key = crypto.scryptSync(cfg.backupKey, salt, 32);
+      const key = deriveKey(cfg.backupKey, salt, "RDVB3");
       const c = crypto.createCipheriv("aes-256-gcm", key, iv);
       // clair chiffré : [4 octets longueur du secret][secret UTF-8][base SQLite]
       const sec = Buffer.from(String(cfg.secret || ""), "utf8"), len = Buffer.alloc(4); len.writeUInt32BE(sec.length);
       const data = Buffer.concat([c.update(Buffer.concat([len, sec, fs.readFileSync(tmp)])), c.final()]);
-      fs.writeFileSync(out, Buffer.concat([Buffer.from("RDVB2"), salt, iv, c.getAuthTag(), data]), { mode: 0o600 });
+      fs.writeFileSync(out, Buffer.concat([Buffer.from("RDVB3"), salt, iv, c.getAuthTag(), data]), { mode: 0o600 });
     } else {
       fs.copyFileSync(tmp, out); fs.chmodSync(out, 0o600);
     }
@@ -52,7 +56,7 @@ function lastBackup(cfg) {
 /** La sauvegarde contient-elle le secret applicatif ? (enveloppe chiffrée v2 uniquement ; lit 5 octets de l'en-tête) */
 function hasSecret(cfg, name) {
   if (!name || !name.endsWith(".enc")) return false;
-  try { const fd = fs.openSync(path.join(cfg.backupDir, name), "r"); try { const b = Buffer.alloc(5); fs.readSync(fd, b, 0, 5, 0); return b.toString() === "RDVB2"; } finally { fs.closeSync(fd); } } catch { return false; }
+  try { const fd = fs.openSync(path.join(cfg.backupDir, name), "r"); try { const b = Buffer.alloc(5); fs.readSync(fd, b, 0, 5, 0); return b.toString() === "RDVB2" || b.toString() === "RDVB3"; } finally { fs.closeSync(fd); } } catch { return false; }
 }
 /** Sauvegarde si la dernière a plus de 24 h (ou n'existe pas). Retourne le chemin, ou null si rien à faire. */
 function backupIfDue(app, now = Date.now()) {
@@ -67,17 +71,17 @@ function openBackup(file, key) {
   let b;
   try { b = fs.readFileSync(file); } catch (e) { throw new BackupError(`Fichier illisible : ${file} (${e.code || e.message}).`); }
   const magic = b.subarray(0, 5).toString();
-  if (b.length < 49 || (magic !== "RDVB1" && magic !== "RDVB2")) throw new BackupError("Format inconnu : ce fichier n'est pas une sauvegarde chiffrée Rdvisio (.db.enc). Une sauvegarde .db en clair se copie directement.");
+  if (b.length < 49 || !KDF[magic]) throw new BackupError("Format inconnu : ce fichier n'est pas une sauvegarde chiffrée Rdvisio (.db.enc). Une sauvegarde .db en clair se copie directement.");
   const salt = b.subarray(5, 21), iv = b.subarray(21, 33), tag = b.subarray(33, 49), data = b.subarray(49);
   let plain;
   try {
-    const d = crypto.createDecipheriv("aes-256-gcm", crypto.scryptSync(key, salt, 32), iv); d.setAuthTag(tag);
+    const d = crypto.createDecipheriv("aes-256-gcm", deriveKey(key, salt, magic), iv); d.setAuthTag(tag);
     plain = Buffer.concat([d.update(data), d.final()]);
   } catch { throw new BackupError("Déchiffrement impossible : BACKUP_KEY incorrecte (ou fichier altéré)."); }
   if (magic === "RDVB1") return { db: plain, secret: null, version: 1 };
   const n = plain.length >= 4 ? plain.readUInt32BE(0) : -1;
   if (n < 0 || 4 + n > plain.length) throw new BackupError("Sauvegarde corrompue (enveloppe v2 invalide).");
-  return { db: plain.subarray(4 + n), secret: n ? plain.subarray(4, 4 + n).toString("utf8") : null, version: 2 };
+  return { db: plain.subarray(4 + n), secret: n ? plain.subarray(4, 4 + n).toString("utf8") : null, version: magic === "RDVB3" ? 3 : 2 };
 }
 /** Compatibilité : base seule. */
 function decryptFile(file, key) { return openBackup(file, key).db; }

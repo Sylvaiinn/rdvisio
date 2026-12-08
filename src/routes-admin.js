@@ -18,7 +18,7 @@ const int = (v, min, max, label) => { const n = Number(v); if (!Number.isInteger
 
 function register(app, router) {
   const { cfg, db, settings, audit, auth, bookings, limiter } = app;
-  const A = (c, perm) => auth.need(c, perm);
+  const A = (c, perm, opts) => auth.need(c, perm, opts);
 
   /* ---------- session ---------- */
   router.post("/api/admin/login", (c) => {
@@ -36,6 +36,11 @@ function register(app, router) {
     if (!auth.sameOrigin(c)) throw new U.HttpError(403, "Origine refusée.");
     if (!limiter.hit("setup:" + c.ip, 10, 600000)) throw new U.HttpError(429, "Trop de tentatives.");
     const b = c.body || {};
+    // SETUP_TOKEN défini : la création du propriétaire exige ce secret d'amorçage (comparaison en temps constant)
+    if (cfg.setupToken && !U.safeEqual(U.sha256(String(b.setup_token || "")), U.sha256(cfg.setupToken))) {
+      audit.log({ actorType: "public", ip: c.ip }, "setup.rejected", {}, { reason: "setup_token" });
+      throw new U.HttpError(403, "Code d'installation requis ou incorrect.");
+    }
     const email = U.clean(b.email, 254).toLowerCase(), name = U.clean(b.name, 120);
     if (!U.validEmail(email) || name.length < 2) throw new U.HttpError(400, "Nom et e-mail valides requis.");
     const pw = U.passwordProblem(b.password); if (pw) throw new U.HttpError(400, pw);
@@ -83,7 +88,9 @@ function register(app, router) {
     if (!c.user.totp_secret) throw new U.HttpError(400, "Lancez d'abord l'activation.");
     const tsec = U.tryDecrypt(cfg.secret, c.user.totp_secret);
     if (tsec === null) throw new U.HttpError(400, "Secret illisible, relancez l'activation de la double authentification.");
-    if (!U.totpVerify(tsec, (c.body || {}).code)) throw new U.HttpError(400, "Code incorrect.");
+    const step = U.totpStep(tsec, (c.body || {}).code);
+    if (step === null) throw new U.HttpError(400, "Code incorrect.");
+    db.prepare("UPDATE users SET totp_last_step=? WHERE id=?").run(step, c.user.id); // le code d'activation ne resservira pas à la connexion
     const codes = auth.newRecoveryCodes(c.user.id);
     db.prepare("UPDATE users SET totp_enabled=1 WHERE id=?").run(c.user.id);
     audit.log(auth.actor(c), "user.totp_enabled", { type: "user", id: c.user.id });
@@ -99,7 +106,7 @@ function register(app, router) {
   router.post("/api/admin/me/totp/disable", (c) => {
     A(c, null); if (!c.user) throw new U.HttpError(403, "Réservé à la session web.");
     if (!c.user.pw_hash || !U.verifyPassword(String((c.body || {}).password || ""), c.user.pw_hash)) throw new U.HttpError(403, "Mot de passe incorrect.");
-    db.prepare("UPDATE users SET totp_enabled=0, totp_secret=NULL, recovery=NULL WHERE id=?").run(c.user.id);
+    db.prepare("UPDATE users SET totp_enabled=0, totp_secret=NULL, recovery=NULL, totp_last_step=NULL WHERE id=?").run(c.user.id);
     audit.log(auth.actor(c), "user.totp_disabled", { type: "user", id: c.user.id });
     c.json(200, { ok: true });
   });
@@ -111,11 +118,12 @@ function register(app, router) {
     const p = U.localParts(now, tz);
     const dayStart = U.zonedToUtc(p.y, p.m, p.d, 0, 0, tz);
     const monthAgo = now - 30 * 864e5;
+    const al = auth.allowedServices(c);
     c.json(200, {
-      today: bookings.list({ from: dayStart, to: dayStart + 864e5, status: "confirmed" }),
-      upcoming: bookings.list({ from: now, status: "confirmed", limit: 8 }),
-      stats30: bookings.stats(monthAgo, now),
-      statsNext30: bookings.stats(now, now + 30 * 864e5),
+      today: bookings.list({ from: dayStart, to: dayStart + 864e5, status: "confirmed" }, al),
+      upcoming: bookings.list({ from: now, status: "confirmed", limit: 8 }, al),
+      stats30: bookings.stats(monthAgo, now, al),
+      statsNext30: bookings.stats(now, now + 30 * 864e5, al),
       outbox_pending: app.mail.pending(), tz,
     });
   });
@@ -125,6 +133,7 @@ function register(app, router) {
   router.get("/api/admin/bookings", (c) => { A(c, "bookings:read"); c.json(200, { items: bookings.list(c.query, auth.allowedServices(c)) }); });
   router.get("/api/admin/bookings/export", (c) => {
     A(c, "bookings:read");
+    if (!auth.wide(c)) throw new U.HttpError(403, "L'export des clients est réservé aux administrateurs et propriétaires.");
     const rows = bookings.list({ ...c.query, limit: 1000 }, auth.allowedServices(c));
     const head = ["ref", "statut", "debut", "fin", "service", "nom", "email", "telephone", "places", "notes"];
     const csv = [head.join(",")].concat(rows.map((b) => [b.ref, b.status, new Date(b.start).toISOString(), new Date(b.end).toISOString(), b.service.name, b.name, b.email, b.phone, b.seats, b.notes].map(U.csvCell).join(","))).join("\n");
@@ -141,7 +150,9 @@ function register(app, router) {
     const ctx = A(c, "bookings:write"); const b = c.body || {};
     const allowed = auth.allowedServices(c);
     if (allowed && !allowed.includes(+b.serviceId)) throw new U.HttpError(404, "Service introuvable.");
-    const r = bookings.create(ctx, b, { source: c.token ? "api" : "admin", force: !!b.force, notify: b.notify !== false });
+    // champs autorisés seulement : le service vient de la base, jamais d'un objet du corps
+    const input = { serviceId: b.serviceId, start: b.start, name: b.name, email: b.email, phone: b.phone, notes: b.notes, answers: b.answers, seats: b.seats, provider: b.provider, resourceId: b.resourceId, lang: b.lang, clientTz: b.clientTz, smsConsent: b.smsConsent };
+    const r = bookings.create(ctx, input, { source: c.token ? "api" : "admin", force: !!b.force, notify: b.notify !== false, allowedServices: allowed });
     c.json(201, { booking: r.booking, manage_url: `${cfg.publicUrl}/booking/${r.token}` });
   });
   router.patch("/api/admin/bookings/:id", (c) => {
@@ -237,7 +248,7 @@ function register(app, router) {
     setServiceResources(id, resourceIds);
     return id;
   }
-  router.get("/api/admin/services", (c) => { A(c, "config:read"); c.json(200, { items: db.prepare("SELECT * FROM services ORDER BY position,id").all().map(svcRow) }); });
+  router.get("/api/admin/services", (c) => { A(c, "config:read", { scoped: true }); const al = auth.allowedServices(c); c.json(200, { items: db.prepare("SELECT * FROM services ORDER BY position,id").all().filter((s) => !al || al.includes(s.id)).map(svcRow) }); });
   router.post("/api/admin/services", (c) => {
     const ctx = A(c, "config:write");
     const id = tx(db, () => insertService(svcData(c.body || {}), (c.body || {}).resource_ids));
@@ -272,7 +283,12 @@ function register(app, router) {
 
   /* ---------- ressources, horaires, exceptions ---------- */
   const resRow = ({ photo, ...r }) => ({ ...r, active: !!r.active, has_photo: !!r.photo_hash, photo_url: app.provider.photoUrl(r), availability: db.prepare("SELECT weekday,start_min,end_min FROM availability WHERE resource_id=? ORDER BY weekday,start_min").all(r.id).map((a) => ({ weekday: a.weekday, start: toHm(a.start_min), end: toHm(a.end_min) })) });
-  router.get("/api/admin/resources", (c) => { A(c, "config:read"); c.json(200, { items: db.prepare("SELECT * FROM resources ORDER BY position,id").all().map(resRow) }); });
+  router.get("/api/admin/resources", (c) => {
+    A(c, "config:read", { scoped: true }); const al = auth.allowedServices(c);
+    let rows = db.prepare("SELECT * FROM resources ORDER BY position,id").all();
+    if (al) { const ids = new Set(); for (const sid of al) { const sv = db.prepare("SELECT * FROM services WHERE id=?").get(sid); if (sv) for (const r of app.slots.resourcesFor(sv)) ids.add(r.id); } rows = rows.filter((r) => ids.has(r.id)); }
+    c.json(200, { items: rows.map(resRow) });
+  });
   const resData = (b, creating) => {
     const o = {};
     if (b.name !== undefined || creating) { const n = U.clean(b.name, 80); if (n.length < 1) throw new U.HttpError(400, "Nom requis."); o.name = n; }
@@ -333,7 +349,7 @@ function register(app, router) {
   });
   router.delete("/api/admin/waitlist/:id", (c) => { const ctx = A(c, "bookings:write"); const w = wlOwn(c, c.params.id); c.json(200, app.waitlist.remove(ctx, w.id)); });
   router.post("/api/admin/waitlist/:id/notify", (c) => { const ctx = A(c, "bookings:write"); const w = wlOwn(c, c.params.id); c.json(200, { entry: app.waitlist.notify(ctx, w.id, { start: (c.body || {}).start }) }); });
-  router.post("/api/admin/waitlist/sweep", (c) => { A(c, "bookings:write"); c.json(200, app.waitlist.sweep()); });
+  router.post("/api/admin/waitlist/sweep", (c) => { A(c, "bookings:write"); if (!auth.wide(c)) throw new U.HttpError(403, "Permission insuffisante."); c.json(200, app.waitlist.sweep()); });
 
   /** Prévient par courriel (sans rien annuler) les clients dont le rendez-vous tombe sur une fermeture. */
   function notifyClosure(conflicts, fallbackLabel = "") {
@@ -398,6 +414,8 @@ function register(app, router) {
   router.get("/api/admin/exceptions", (c) => { A(c, "config:read"); c.json(200, { items: db.prepare("SELECT * FROM exceptions WHERE end_ts > ? ORDER BY start_ts").all(Date.now() - 864e5) }); });
   router.post("/api/admin/exceptions", (c) => {
     const ctx = A(c, "bookings:write"); const b = c.body || {};
+    // un jeton limité à des services ne bloque jamais l'agenda ; une indisponibilité globale (sans agenda) est réservée aux administrateurs et propriétaires
+    if (c.token ? c.token.serviceIds : !b.resource_id && !auth.wide(c)) throw new U.HttpError(403, "Permission insuffisante.");
     const s = Math.floor(+b.start), e = Math.floor(+b.end);
     if (!Number.isFinite(s) || !Number.isFinite(e) || e <= s) throw new U.HttpError(400, "Période invalide.");
     const rid = b.resource_id ? +b.resource_id : null;
@@ -410,13 +428,16 @@ function register(app, router) {
   });
   router.delete("/api/admin/exceptions/:id", (c) => {
     const ctx = A(c, "bookings:write");
+    const ex = db.prepare("SELECT resource_id FROM exceptions WHERE id=?").get(+c.params.id);
+    if (c.token ? c.token.serviceIds : ex && ex.resource_id == null && !auth.wide(c)) throw new U.HttpError(403, "Permission insuffisante.");
     db.prepare("DELETE FROM exceptions WHERE id=?").run(+c.params.id);
     audit.log(ctx, "exception.deleted", { type: "exception", id: c.params.id });
     c.json(200, { deleted: true });
   });
   router.get("/api/admin/slots", (c) => {
     A(c, "bookings:read");
-    const s = db.prepare("SELECT * FROM services WHERE id=?").get(+c.query.serviceId); if (!s) throw new U.HttpError(404, "Service introuvable.");
+    const al = auth.allowedServices(c);
+    const s = db.prepare("SELECT * FROM services WHERE id=?").get(+c.query.serviceId); if (!s || (al && !al.includes(s.id))) throw new U.HttpError(404, "Service introuvable.");
     const list = app.slots.getSlots(s, c.query.from || U.dateStr(U.localParts(Date.now(), settings.get("tz"))), +c.query.days || 7, { ignoreNotice: c.query.ignoreNotice === "1" });
     c.json(200, { slots: list });
   });
@@ -536,7 +557,7 @@ function register(app, router) {
     const owners = num(db.prepare("SELECT COUNT(*) c FROM users WHERE role='owner' AND active=1").get().c);
     if (u.role === "owner" && owners <= 1 && ((f.role && f.role !== "owner") || f.active === 0)) throw new U.HttpError(409, "Il doit rester au moins un propriétaire actif.");
     if (b.password) { const pw = U.passwordProblem(b.password); if (pw) throw new U.HttpError(400, pw); f.pw_hash = U.hashPassword(b.password); }
-    if (b.reset_totp) { f.totp_enabled = 0; f.totp_secret = null; f.recovery = null; }
+    if (b.reset_totp) { f.totp_enabled = 0; f.totp_secret = null; f.recovery = null; f.totp_last_step = null; }
     const keys = Object.keys(f);
     if (keys.length) db.prepare(`UPDATE users SET ${keys.map((k) => k + "=?").join(",")} WHERE id=?`).run(...keys.map((k) => f[k]), u.id);
     if (f.active === 0 || f.pw_hash || f.role) db.prepare("DELETE FROM sessions WHERE user_id=?").run(u.id);

@@ -41,7 +41,7 @@ async function readLine() { let s = ""; for await (const c of process.stdin) s +
       app.audit.log({ actorType: "system", label: "cli" }, "user.password_reset", {}, { email: args[0] }); console.log("Mot de passe mis à jour."); break;
     }
     case "reset-totp": {
-      const r = app.db.prepare("UPDATE users SET totp_enabled=0, totp_secret=NULL WHERE email=?").run(String(args[0]).toLowerCase());
+      const r = app.db.prepare("UPDATE users SET totp_enabled=0, totp_secret=NULL, recovery=NULL, totp_last_step=NULL WHERE email=?").run(String(args[0]).toLowerCase());
       if (!r.changes) { console.error("Compte introuvable."); process.exitCode = 1; break; }
       app.audit.log({ actorType: "system", label: "cli" }, "user.totp_reset", {}, { email: args[0] }); console.log("2FA désactivée."); break;
     }

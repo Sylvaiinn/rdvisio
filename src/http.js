@@ -30,6 +30,10 @@ function createRouter() {
   return { add, match, get: (p, h, o) => add("GET", p, h, o), post: (p, h, o) => add("POST", p, h, o), put: (p, h, o) => add("PUT", p, h, o), patch: (p, h, o) => add("PATCH", p, h, o), delete: (p, h, o) => add("DELETE", p, h, o) };
 }
 
+/** Chemin sans les secrets qu'il porte (jetons de gestion, de liste d'attente, flux iCal) : jamais écrit tel quel dans les journaux. */
+const SECRET_PATHS = [/^(\/api\/public\/bookings\/)[^/]+/, /^(\/booking\/)[^/]+/, /^(\/api\/public\/waitlist\/)[^/]+/, /^(\/waitlist\/)[^/]+/, /^(\/ical\/)[^/]+/];
+function logPath(p) { for (const re of SECRET_PATHS) if (re.test(p)) return p.replace(re, "$1***"); return p; }
+
 function clientIp(req, trust) {
   const direct = (req.socket.remoteAddress || "").replace(/^::ffff:/, "");
   if (!trust) return direct;
@@ -37,7 +41,8 @@ function clientIp(req, trust) {
   // TRUST_PROXY = nombre de relais de confiance devant l'application
   const idx = xff.length - trust;
   // chaîne plus courte que prévu : l'en-tête ne vient pas de nos relais, on garde l'adresse TCP
-  return (idx >= 0 ? xff[idx] : direct).replace(/^::ffff:/, "");
+  const ip = (idx >= 0 ? xff[idx] : direct).replace(/^::ffff:/, "");
+  return require("node:net").isIP(ip) ? ip : direct; // une valeur qui n'est pas une adresse IP ne sert jamais de clé de limitation
 }
 
 const DRAIN_MAX = 16 * 1024 * 1024; // au-delà, on coupe : on ne lit pas indéfiniment un envoi démesuré
@@ -85,7 +90,8 @@ function cookies(req) {
 }
 
 function securityHeaders(cfg, pathname) {
-  const embeddable = pathname.startsWith("/book") || pathname.startsWith("/static/");
+  // page de réservation seulement (pas /booking/<jeton>, la page de gestion)
+  const embeddable = pathname === "/book" || pathname.startsWith("/book/") || pathname.startsWith("/static/");
   const fa = embeddable && cfg.embedOrigins.length ? cfg.embedOrigins.join(" ") : "'none'";
   const h = {
     "content-security-policy": `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' https: data:; connect-src 'self'; font-src 'self'; frame-src ${pathname.startsWith("/admin") ? "'self'" : "'none'"}; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors ${fa}`,
@@ -164,7 +170,7 @@ function createApp(app, router) {
     let status = 500;
     res.on("finish", () => {
       status = res.statusCode;
-      if (cfg.logRequests && url.pathname !== "/healthz") process.stdout.write(JSON.stringify({ type: "http", ts: new Date().toISOString(), method: req.method, path: url.pathname, status, ms: Date.now() - t0, ip: c.ip }) + "\n");
+      if (cfg.logRequests && url.pathname !== "/healthz") process.stdout.write(JSON.stringify({ type: "http", ts: new Date().toISOString(), method: req.method, path: logPath(url.pathname), status, ms: Date.now() - t0, ip: c.ip }) + "\n");
     });
     try {
       if (req.method === "GET" && url.pathname.startsWith("/static/")) {
@@ -181,7 +187,7 @@ function createApp(app, router) {
         const raw = await readBody(req, m.route.opts.bodyLimit);
         c.raw = raw;
         if (raw.length) {
-          if (!/json/.test(req.headers["content-type"] || "")) throw new U.HttpError(415, "err.json_expected");
+          if (!/^application\/json\s*(;|$)/i.test(req.headers["content-type"] || "")) throw new U.HttpError(415, "err.json_expected");
           try { c.body = JSON.parse(raw.toString("utf8")); } catch { throw new U.HttpError(400, "err.json_invalid"); }
         } else c.body = {};
       }
@@ -189,7 +195,7 @@ function createApp(app, router) {
     } catch (e) {
       if (res.headersSent) return res.end();
       const st = e.status || 500;
-      if (st >= 500) process.stderr.write(JSON.stringify({ type: "error", path: url.pathname, error: String(e && e.stack || e) }) + "\n");
+      if (st >= 500) process.stderr.write(JSON.stringify({ type: "error", path: logPath(url.pathname), error: String(e && e.stack || e) }) + "\n");
       const msg = st >= 500 ? I.t(c.lang, "err.internal") : e.key ? I.t(c.lang, e.key, e.vars) : e.message;
       if (e.retryAfter) c.setHeaders["retry-after"] = String(e.retryAfter);
       if (st === 413) c.setHeaders.connection = "close";
@@ -215,4 +221,4 @@ function limiter() {
     gc() { const now = Date.now(); for (const [k, v] of m) if (!v.some((t) => now - t < 3600000)) m.delete(k); },
   };
 }
-module.exports = { createRouter, createApp, limiter, cookies, clientIp };
+module.exports = { createRouter, createApp, limiter, cookies, clientIp, logPath };
