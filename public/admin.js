@@ -902,7 +902,8 @@ async function aboutPage(el) {
   const reload = () => aboutPage(el);
   // dernière sauvegarde : affichée seulement si l'API la fournit (horodatage en ms, en s ou ISO)
   const bk = u.last_backup !== undefined ? u.last_backup : u.last_backup_at !== undefined ? u.last_backup_at : u.backup && typeof u.backup === "object" ? (u.backup.last !== undefined ? u.backup.last : u.backup.last_at) : undefined;
-  const bkMs = typeof bk === "number" ? (bk < 1e11 ? bk * 1000 : bk) : typeof bk === "string" ? Date.parse(bk) : NaN;
+  const bkv = bk && typeof bk === "object" ? bk.at : bk;
+  const bkMs = typeof bkv === "number" ? (bkv < 1e11 ? bkv * 1000 : bkv) : typeof bkv === "string" ? Date.parse(bkv) : NaN;
   const backupRow = bk === undefined ? [] : [row("Dernière sauvegarde", Number.isFinite(bkMs) && bkMs > 0 ? when(bkMs) : "Aucune sauvegarde")];
   const noRelease = !!u.error && !u.latest && /Aucune release/.test(u.error);
   const state = !u.enabled ? h("span", { class: "badge" }, "Vérification désactivée")
