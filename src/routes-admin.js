@@ -446,7 +446,7 @@ function register(app, router) {
   router.get("/api/admin/settings", (c) => {
     A(c, "config:read");
     const s = settings.all(); const feed = s.ical_token ? `${cfg.publicUrl}/ical/${s.ical_token}.ics` : null; delete s.ical_token;
-    c.json(200, { settings: s, ical_url: c.user && ["owner", "admin"].includes(c.user.role) ? feed : null, env: envInfo() });
+    c.json(200, { settings: s, logo_upload: app.brand.meta(), ical_url: c.user && ["owner", "admin"].includes(c.user.role) ? feed : null, env: envInfo() });
   });
   router.put("/api/admin/settings", (c) => {
     const ctx = A(c, "config:write");

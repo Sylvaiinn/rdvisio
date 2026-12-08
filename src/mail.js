@@ -99,7 +99,7 @@ function make(app) {
     }
     return tpl;
   }
-  const layoutOpts = (lang) => ({ layout: settings.get("email_layout"), lang, brand: brand(), color: settings.get("brand_color"), logoUrl: settings.get("logo_url"), footer: settings.get("footer") || "", kv: kv(lang) });
+  const layoutOpts = (lang) => ({ layout: settings.get("email_layout"), lang, brand: brand(), color: settings.get("brand_color"), logoUrl: app.brand.logoUrl(true), footer: settings.get("footer") || "", kv: kv(lang) });
   /** Compose un message client { subject, text, html } dans la langue de la réservation. */
   function compose(type, b, o = {}) {
     const lang = o.lang || langOf(b), vals = values(b, lang, o.extra);

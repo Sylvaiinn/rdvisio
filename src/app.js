@@ -16,6 +16,7 @@ function build(overrides = {}) {
   app.closures = app.slots.closures;
   app.busy = require("./busy").make(app);
   app.sms = require("./sms").make(app);
+  app.brand = require("./brand").make(app);
   app.mail = require("./mail").make(app);
   app.bookings = require("./bookings").make(app);
   app.waitlist = require("./waitlist").make(app);
@@ -28,6 +29,7 @@ function build(overrides = {}) {
   require("./routes-public").register(app, router);
   app.payment.register(router);
   require("./routes-admin").register(app, router);
+  app.brand.register(router);
   require("./busy").register(app, router);
   app.mcp = require("./mcp").make(app);
   app.mcp.register(router);

@@ -57,7 +57,7 @@ function register(app, router) {
     const s = settings.all();
     const services = db.prepare("SELECT * FROM services WHERE active=1 ORDER BY position,id").all().map(svcPublic);
     c.json(200, {
-      lang: c.lang, langs: I.langs(), name: brandName(), tagline: app.L.text("tagline", c.lang), logo_url: s.logo_url, color: s.brand_color, tz: s.tz, locale: s.locale, vocab: app.L.vocab(c.lang), footer: s.footer, legal_url: s.legal_url,
+      lang: c.lang, langs: I.langs(), name: brandName(), tagline: app.L.text("tagline", c.lang), logo_url: app.brand.logoUrl(), color: s.brand_color, tz: s.tz, locale: s.locale, vocab: app.L.vocab(c.lang), footer: s.footer, legal_url: s.legal_url,
       enabled: s.public_enabled, email: !!app.mail.smtpConfig(), powered_by: s.show_powered_by, sms: !!s.sms_enabled, waitlist: s.waitlist_enabled, services, ticket: ticket(),
       needs_setup: num(db.prepare("SELECT COUNT(*) c FROM users").get().c) === 0,
       auth: { local: cfg.localAuth, providers: app.sso.publicProviders() },

@@ -102,7 +102,7 @@ function loginScreen(cfg) {
       setCsrf(r.csrf); history.replaceState({}, "", "/admin"); boot();
     } catch (er) { if (er.data && er.data.totp_required) { f.querySelector(".totp").classList.remove("hidden"); f.querySelector("[name=totp]").focus(); toast("Saisissez votre code à deux facteurs."); } else throw er; }
   }); } } },
-    h("div", { class: "login-head" }, h("img", { src: "/static/logo.svg", alt: "", class: "logo" }), h("h1", {}, setup ? "Bienvenue sur Rdvisio" : cfg.name), h("p", { class: "muted" }, setup ? "Créez le compte propriétaire. Il pourra ensuite ajouter son équipe." : "Connectez-vous pour gérer vos rendez-vous.")),
+    h("div", { class: "login-head" }, h("img", { src: (!setup && cfg.logo_url) || "/static/logo.svg", alt: "", class: "logo" }), h("h1", {}, setup ? "Bienvenue sur Rdvisio" : cfg.name), h("p", { class: "muted" }, setup ? "Créez le compte propriétaire. Il pourra ensuite ajouter son équipe." : "Connectez-vous pour gérer vos rendez-vous.")),
     err ? notice((Object.hasOwn(AUTH_ERRORS, err) && AUTH_ERRORS[err]) || "Échec de la connexion.", "err") : null,
     !setup && cfg.auth.providers.length ? [providerRow(cfg.auth.providers), h("div", { class: "or" }, h("span", {}, "ou avec un mot de passe"))] : null,
     setup ? [field("Nom de l'établissement", inp("brand_name", "", { maxLength: 80, placeholder: "Cabinet Dupont" })), field("Votre nom", inp("name", "", { required: true }))] : null,
@@ -492,8 +492,37 @@ function payWebhookBox(pay) {
   draw(pay);
   return box;
 }
+/* Logo : zone de dépôt (glisser-déposer, Parcourir, collage) avec aperçu ; l'envoi est immédiat, indépendant du bouton Enregistrer. */
+function logoBox(meta, urlValue) {
+  const OK = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+  const box = h("div", { class: "logo-box" });
+  const draw = (m) => {
+    const input = h("input", { type: "file", accept: OK.join(","), class: "hidden", on: { change: () => { if (input.files[0]) send(input.files[0]); input.value = ""; } } });
+    const zone = h("div", { class: "drop", tabindex: 0, role: "button", "aria-label": "Déposer, coller ou choisir un logo", on: {
+      dragenter: (e) => { e.preventDefault(); zone.classList.add("over"); }, dragover: (e) => { e.preventDefault(); zone.classList.add("over"); },
+      dragleave: () => zone.classList.remove("over"),
+      drop: (e) => { e.preventDefault(); zone.classList.remove("over"); const f = e.dataTransfer && e.dataTransfer.files[0]; if (f) send(f); },
+      keydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); input.click(); } } } },
+      m ? h("img", { class: "drop-prev", src: "/brand/logo?v=" + m.hash, alt: "Logo actuel" }) : null,
+      h("div", { class: "drop-txt" }, m ? h("div", {}, h("b", {}, "Logo enregistré"), h("div", { class: "muted small" }, `${m.w} × ${m.h} px · ${Math.max(1, Math.round(m.size / 1024))} Ko`)) : h("div", {}, h("b", {}, "Déposez un logo ici"), h("div", { class: "muted small" }, "ou collez une image (Ctrl+V)"))),
+      h("div", { class: "row fit" }, h("button", { type: "button", on: { click: () => input.click() } }, m ? "Remplacer" : "Parcourir"), m ? h("button", { type: "button", class: "danger", on: { click: remove } }, "Retirer") : null), input);
+    mount(box, zone, h("div", { class: "muted small" }, "PNG, JPEG, WebP ou GIF, 512 Ko et 2048 px maximum. Le SVG n'est pas accepté. L'image n'est pas redimensionnée : fournissez-la à la bonne taille (hauteur affichée : 30 à 40 px)."));
+  };
+  const send = (file) => run(async () => {
+    if (!OK.includes(file.type) && file.type) throw new Error(file.type === "image/svg+xml" ? "Les images SVG sont refusées (elles peuvent contenir du script)." : "Format non reconnu : utilisez PNG, JPEG, WebP ou GIF.");
+    if (file.size > 512 * 1024) throw new Error("Image trop lourde : 512 Ko maximum.");
+    const data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1] || ""); r.onerror = () => rej(new Error("Lecture du fichier impossible.")); r.readAsDataURL(file); });
+    const r = await api("PUT", "/api/admin/brand/logo", { data }); toast("Logo enregistré."); draw(r.logo);
+  });
+  const remove = () => run(async () => { await api("DELETE", "/api/admin/brand/logo"); toast("Logo retiré."); draw(null); });
+  const onPaste = (e) => { if (!box.isConnected) return document.removeEventListener("paste", onPaste); const f = [...(e.clipboardData ? e.clipboardData.files : [])][0]; if (f && f.type.startsWith("image/")) { e.preventDefault(); send(f); } };
+  document.addEventListener("paste", onPaste);
+  draw(meta);
+  return h("div", {}, h("label", {}, "Logo"), box,
+    h("details", { class: "logo-url", open: !!urlValue }, h("summary", {}, "ou indiquer l'adresse https d'un logo"), field("Logo (URL https)", inp("logo_url", urlValue, { type: "url" }), "Utilisée seulement si aucun logo n'est déposé ci-dessus.")));
+}
 async function settingsPage(el) {
-  const [{ settings: s, env, ical_url }, tpl, loc, pay] = await Promise.all([api("GET", "/api/admin/settings"), api("GET", "/api/admin/templates"), api("GET", "/api/admin/locales"), api("GET", "/api/admin/payment")]);
+  const [{ settings: s, env, ical_url, logo_upload }, tpl, loc, pay] = await Promise.all([api("GET", "/api/admin/settings"), api("GET", "/api/admin/templates"), api("GET", "/api/admin/locales"), api("GET", "/api/admin/payment")]);
   const f = h("form", { on: { submit: (e) => { e.preventDefault(); run(async () => {
     const d = fd(f);
     await api("PUT", "/api/admin/settings", { brand_name: d.brand_name, brand_color: d.brand_color, logo_url: d.logo_url, tagline: d.tagline, tz: d.tz, locale: d.locale, confirm_text: d.confirm_text, footer: d.footer, legal_url: d.legal_url, notify_email: d.notify_email,
@@ -502,7 +531,7 @@ async function settingsPage(el) {
     toast("Réglages enregistrés."); document.querySelector("link[href='/theme.css']").href = "/theme.css?" + Date.now(); shell();
   }); } } },
     h("div", { class: "card" }, h("h2", {}, "Marque"), h("div", { class: "row" }, field("Nom affiché", inp("brand_name", s.brand_name, { placeholder: APPINFO.name })), field("Couleur", inp("brand_color", s.brand_color, { type: "color" }))),
-      field("Logo (URL https)", inp("logo_url", s.logo_url, { type: "url" })), field("Phrase d'accroche", inp("tagline", s.tagline)), field("Texte de confirmation", h("textarea", { name: "confirm_text" }, s.confirm_text)),
+      logoBox(logo_upload, s.logo_url), field("Phrase d'accroche", inp("tagline", s.tagline)), field("Texte de confirmation", h("textarea", { name: "confirm_text" }, s.confirm_text)),
       h("div", { class: "row" }, field("Pied de page", inp("footer", s.footer)), field("Lien des mentions légales", inp("legal_url", s.legal_url, { type: "url" })))),
     h("div", { class: "card" }, h("h2", {}, "Vocabulaire de votre métier"), h("p", { class: "muted small" }, "Remplace les mots employés dans les pages et les e-mails (client → patient, rendez-vous → consultation…)."),
       h("div", { class: "row" }, field("Votre client", inp("v_client", s.vocab.client)), field("Un rendez-vous", inp("v_appointment", s.vocab.appointment)), field("Vous", inp("v_provider", s.vocab.provider)))),
