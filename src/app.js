@@ -9,6 +9,7 @@ function build(overrides = {}) {
   const db = dbm.open(cfg.dbFile);
   const app = { cfg, db, limiter: limiter(), hooks: null };
   app.settings = require("./settings").make(db);
+  app.integrations = require("./integrations").make(app, overrides); // cfg.mcp / webhooks / allowPrivateWebhooks / siem : variable d'environnement > réglage
   app.hooks = require("./hooks").make(app);
   app.audit = require("./audit").make(db, cfg, { onEvent: (ev) => app.hooks.siem(ev) });
   app.L = require("./lctx").make(app.settings);

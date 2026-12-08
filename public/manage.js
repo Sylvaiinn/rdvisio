@@ -18,6 +18,13 @@ async function load() {
   }
 }
 async function relang() { D = await api("GET", `/api/public/bookings/${token}`); I18N.setVocab(D.vocab); render(); }
+/** Statut du courriel (sent | not_sent | disabled) et lien de gestion persistant, à conserver. */
+function mailStatusBlock(status, url, pending) {
+  const key = status === "sent" ? (pending ? "pay.email_sent" : "done.email_sent") : status === "not_sent" ? "done.email_not_sent" : "done.email_disabled";
+  const copy = h("button", { type: "button", on: { click: async () => { const f = $("#mg-link"); try { await navigator.clipboard.writeText(url); toast(t("done.link_copied")); } catch { if (f) { f.focus(); f.select(); } } } } }, t("done.link_copy"));
+  return h("div", { class: "mailstatus" }, notice(t(key), status === "sent" ? "ok" : "warn"),
+    h("label", { for: "mg-link", class: "small" }, t("done.link_label")), h("div", { class: "row fit" }, h("input", { id: "mg-link", type: "text", readonly: true, value: url, onfocus: (e) => e.target.select() }), copy));
+}
 const row = (ic, t0, sub) => h("div", { class: "r" }, icon(ic), h("div", {}, h("b", {}, t0), sub ? h("span", {}, sub) : null));
 function render() {
   const b = D.booking, ok = b.status === "confirmed", pend = b.status === "pending_payment", gone = b.status === "cancelled";
@@ -32,6 +39,7 @@ function render() {
         b.visio_url && ok ? row("video", t("done.visio"), h("a", { href: b.visio_url, rel: "noopener noreferrer" }, t("done.join"))) : null, row("user", b.name), row("key", t("done.ref"), h("span", { class: "ref" }, b.ref))),
         ok || pend ? h("div", { class: "acts" }, ok ? h("a", { class: "btn", href: `/booking/${token}/ics` }, icon("download"), t("done.calendar")) : null,
           b.can_modify ? [h("button", { on: { click: () => { pickFrom = todayKey(); pickDay = null; showSlots("mv-title"); } } }, icon("repeat"), t("manage.move")), h("button", { class: "danger", on: { click: cancel } }, icon("x"), t("manage.cancel"))] : null) : null,
+        ok || pend ? mailStatusBlock(b.email_status, location.origin + "/booking/" + token, pend) : null,
         (ok || pend) && !b.can_modify && b.start > Date.now() ? h("p", { class: "muted small", style: "margin-top:14px" }, t("manage.locked", { n: b.cancel_limit_hours })) : null,
         D.self_erase ? h("p", { class: "muted small", style: "margin-top:18px" }, h("button", { class: "link", on: { click: erase } }, t("manage.erase"))) : null,
         h("div", { id: "mv" }))))));

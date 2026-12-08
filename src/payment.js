@@ -29,6 +29,13 @@ function make(app) {
     return dep > 0 ? { cents: dep, deposit: true } : { cents: (service.price_cents || 0) * (seats || 1), deposit: false };
   }
 
+  /** Lien de paiement d'une réservation : {ref}, {email} (encodé URL) et {amount_cents} remplacés ; toute autre accolade reste telle quelle. */
+  function expandUrl(url, v, service) {
+    const a = amountOf(service, v.seats);
+    const vars = { ref: String(v.ref || ""), email: encodeURIComponent(String(v.email || "")), amount_cents: String(a.cents) };
+    return String(url).replace(/\{(ref|email|amount_cents)\}/g, (_, k) => vars[k]);
+  }
+
   /* ---------- secret du webhook entrant ---------- */
   function secret() {
     const enc = settings.raw(SECRET_KEY);
@@ -87,6 +94,43 @@ function make(app) {
     return { booking: v, already: false };
   }
 
+  /** Paiement reçu pour une réservation déjà annulée (retenue expirée) : on ne la rétablit jamais d'office. Idempotent. */
+  function recordLate(ctx, b, { via = "webhook" } = {}) {
+    if (b.late_payment) return { booking: app.bookings.getById(b.id), already: true };
+    db.prepare("UPDATE bookings SET late_payment=1, updated_at=? WHERE id=?").run(Date.now(), b.id);
+    const v = app.bookings.getById(b.id);
+    app.audit.log(ctx, "payment.late", { type: "booking", id: b.id }, { ref: v.ref, via });
+    const n = settings.get("notify_email");
+    if (n) {
+      const lang = app.L.defLang();
+      const m = app.mail.plain(lang, I.t(lang, "mail.late_pay.subject", { ref: v.ref }), [I.t(lang, "mail.late_pay.body", { ref: v.ref, name: v.name })], { rows: app.mail.detailRows(v, lang) });
+      app.mail.queue(n, m.subject, m.text, { html: m.html, kind: "notification" });
+    }
+    return { booking: v, already: false };
+  }
+
+  /** Rétablit une réservation annulée dont le paiement est arrivé après expiration : confirmée et payée si le créneau est encore libre. */
+  function restorePaid(ctx, id, { via = "admin", now = Date.now() } = {}) {
+    const b = db.prepare("SELECT * FROM bookings WHERE id=?").get(id);
+    if (!b) throw new U.HttpError(404, "err.booking_not_found");
+    if (b.status !== "cancelled") throw new U.HttpError(409, "err.restore_not_cancelled");
+    const service = app.bookings.getService(b.service_id);
+    tx(db, () => {
+      const hit = service && app.slots.check(service, b.start_ts, { force: true, ignoreBooking: id, seats: b.seats || 1 });
+      if (!hit) throw new U.HttpError(409, "err.restore_slot_taken");
+      db.prepare("UPDATE bookings SET resource_id=? WHERE id=?").run(hit.resource_id, id);
+      app.bookings.setRids(id, hit.resource_ids || [hit.resource_id]);
+      db.prepare("UPDATE bookings SET status='confirmed', paid_at=?, payment_expires_at=NULL, late_payment=0, cancelled_at=NULL, cancel_reason='', seq=seq+1, updated_at=? WHERE id=?").run(now, now, id);
+    });
+    const v = app.bookings.getById(id);
+    app.audit.log(ctx, "booking.restored_paid", { type: "booking", id }, { ref: v.ref, via });
+    app.hooks.emit("booking.paid", { booking: v, via });
+    app.hooks.emit("booking.status", { booking: v });
+    app.waitlist.onBooked(db.prepare("SELECT * FROM bookings WHERE id=?").get(id), { now });
+    app.mail.bookingConfirmation(v, null); // le lien de gestion d'origine n'est plus récupérable : confirmation sans lien
+    return v;
+  }
+
   /** Tâche périodique : libère les créneaux dont le délai de paiement est dépassé (annulation + liste d'attente via cancel → onFreed). */
   function sweep(now = Date.now()) {
     const rows = db.prepare("SELECT id FROM bookings WHERE status='pending_payment' AND payment_expires_at IS NOT NULL AND payment_expires_at <= ? ORDER BY id").all(now);
@@ -105,7 +149,7 @@ function make(app) {
   function clientView(v, service) {
     if (!v || v.status !== "pending_payment" || !service || !service.payment_url) return null;
     const a = amountOf(service, v.seats);
-    return { url: service.payment_url, note: service.payment_note || "", amount_cents: a.cents, is_deposit: a.deposit, currency: service.currency, expires_at: v.payment_expires_at || null };
+    return { url: expandUrl(service.payment_url, v, service), note: service.payment_note || "", amount_cents: a.cents, is_deposit: a.deposit, currency: service.currency, expires_at: v.payment_expires_at || null };
   }
 
   /* ---------- routes ---------- */
@@ -119,11 +163,17 @@ function make(app) {
       const ref = c.body && typeof c.body.ref === "string" ? c.body.ref.trim().toUpperCase() : "";
       const row = ref && db.prepare("SELECT id FROM bookings WHERE ref=?").get(ref);
       if (!row) throw new U.HttpError(404, "err.booking_not_found");
-      const r = markPaid({ actorType: "system", label: "payment-webhook", ip: c.ip }, row.id, { via: "webhook" });
+      const wctx = { actorType: "system", label: "payment-webhook", ip: c.ip };
+      const cur = db.prepare("SELECT * FROM bookings WHERE id=?").get(row.id);
+      if (cur.status === "cancelled" && !cur.paid_at && cur.payment_expires_at && cur.cancelled_at >= cur.payment_expires_at) { // paiement tardif : 200 pour que le prestataire n'insiste pas, décision laissée à l'administrateur
+        const r = recordLate(wctx, cur);
+        return c.json(200, { ok: true, ref, status: r.booking.status, already: r.already, late_payment: true });
+      }
+      const r = markPaid(wctx, row.id, { via: "webhook" });
       c.json(200, { ok: true, ref, status: r.booking.status, already: r.already });
     }, { bodyLimit: 8192 });
   }
 
-  return { enabled, payable, expiryFrom, validUrl, amountOf, generateSecret, revokeSecret, hasSecret, secretUnreadable, webhookEnabled, sign, verify, markPaid, sweep, clientView, register };
+  return { enabled, payable, expiryFrom, validUrl, amountOf, generateSecret, revokeSecret, hasSecret, secretUnreadable, webhookEnabled, sign, verify, markPaid, recordLate, restorePaid, expandUrl, sweep, clientView, register };
 }
 module.exports = { make, HTTPS_URL };

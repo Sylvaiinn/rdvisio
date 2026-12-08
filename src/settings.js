@@ -37,7 +37,15 @@ const DEFAULTS = {
   busy_allow_private: false,  // autoriser les URL privées / HTTP (réseau local)
   update_check: false,        // vérifier les nouvelles versions sur GitHub (aucun appel sortant tant que faux)
   sms_enabled: false,         // messages courts par webhook sortant générique (désactivé par défaut)
+  // Intégrations (n13) : équivalents des variables d'environnement MCP_ENABLED, WEBHOOKS_ENABLED, ALLOW_PRIVATE_WEBHOOKS, SIEM_URL.
+  // La variable d'environnement, si elle est définie, garde la priorité. Modifiables seulement par /api/admin/integrations.
+  mcp_enabled: true,          // vrai par défaut comme MCP_ENABLED (le serveur MCP exige de toute façon un jeton d'API)
+  webhooks_enabled: false,
+  webhooks_allow_private: false,
+  siem_url: "",               // le secret SIEM est chiffré à part (siem_secret_enc) et n'est jamais relu
 };
+/** Réglages d'intégration : refusés par la route générique, réservés à /api/admin/integrations (audit, secrets masqués). */
+const INTEGRATION_KEYS = ["mcp_enabled", "webhooks_enabled", "webhooks_allow_private", "siem_url"];
 const VALIDATE = {
   brand_name: (v) => typeof v === "string" && v.length <= 80,
   brand_color: (v) => typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v),
@@ -75,6 +83,10 @@ const VALIDATE = {
   payment_enabled: (v) => typeof v === "boolean",
   payment_expiry_min: (v) => Number.isInteger(v) && v >= 0 && v <= 10080,
   sms_enabled: (v) => typeof v === "boolean",
+  mcp_enabled: (v) => typeof v === "boolean",
+  webhooks_enabled: (v) => typeof v === "boolean",
+  webhooks_allow_private: (v) => typeof v === "boolean",
+  siem_url: (v) => typeof v === "string" && v.length <= 500 && (v === "" || /^https?:\/\/[^\s"'<>@]+$/.test(v)),
 };
 function make(db) {
   const get = db.prepare("SELECT value FROM settings WHERE key=?");
@@ -96,4 +108,4 @@ function make(db) {
     },
   };
 }
-module.exports = { make, DEFAULTS, VALIDATE };
+module.exports = { make, DEFAULTS, VALIDATE, INTEGRATION_KEYS };

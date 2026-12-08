@@ -63,6 +63,8 @@ function load() {
     updaterDir: env.RDV_UPDATER_DIR ? path.resolve(env.RDV_UPDATER_DIR) : "", // dossier d'échange avec le service de l'hôte (absent = bouton masqué)
     logRequests: bool(env.LOG_REQUESTS, true),
     setupToken: env.SETUP_TOKEN || "",                     // facultatif : si défini, la création du propriétaire (écran d'installation) l'exige
+    // variables d'environnement définies : elles priment sur les réglages d'intégration de l'administration (n13)
+    envLocked: { mcp: env.MCP_ENABLED !== undefined && env.MCP_ENABLED !== "", webhooks: env.WEBHOOKS_ENABLED !== undefined && env.WEBHOOKS_ENABLED !== "", allowPrivateWebhooks: env.ALLOW_PRIVATE_WEBHOOKS !== undefined && env.ALLOW_PRIVATE_WEBHOOKS !== "", siem: !!env.SIEM_URL },
   };
 }
 module.exports = { load };

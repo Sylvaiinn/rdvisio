@@ -111,14 +111,22 @@ function register(app, router) {
       if (provider === undefined && hold.resource_id != null) { try { slots.provider(s, hold.resource_id); provider = hold.resource_id; } catch { /* plus proposé : réservation sans préférence */ } }
     }
     const r = bookings.create({ actorType: "public", ip: c.ip, label: String(b.email || "").toLowerCase() }, { start: b.start, name: b.name, email: b.email, phone: b.phone, notes: b.notes, answers: b.answers, seats: b.seats, provider, lang: I.normalize(b.lang) || c.lang, clientTz: b.client_tz, smsConsent: b.sms_consent === true }, { source: "public", holdId, serviceRow: s });
-    c.json(201, { ref: r.booking.ref, token: r.token, manage_url: `${cfg.publicUrl}/booking/${r.token}`, booking: pubBooking(r.booking), message: app.L.text("confirm_text", r.booking.lang) });
+    c.json(201, { ref: r.booking.ref, token: r.token, email_status: emailStatus(r.booking), manage_url: `${cfg.publicUrl}/booking/${r.token}`, booking: pubBooking(r.booking), message: app.L.text("confirm_text", r.booking.lang) });
   });
 
+  /** Statut du courriel de confirmation (ou de lien de paiement) : disabled = pas d'envoi de courriels configuré ; sent = envoyé ou en cours d'envoi ;
+   *  not_sent = aucun envoi réussi (échec, adresse sans courriel, ou réservation sans message). */
+  const qMail = db.prepare("SELECT status FROM outbox WHERE to_addr=? AND kind IN ('confirmation','payment_pending') AND created_at >= ? ORDER BY id DESC LIMIT 1");
+  function emailStatus(v) {
+    if (!app.mail.smtpConfig()) return "disabled";
+    const r = qMail.get(v.email, v.created_at - 1000);
+    return r && (r.status === "sent" || r.status === "pending") ? "sent" : "not_sent";
+  }
   function pubBooking(v) {
     const sv = db.prepare("SELECT * FROM services WHERE id=?").get(v.service.id);
     const lim = P.cancelLimitHours(sv, settings);
     return {
-      ref: v.ref, lang: v.lang, client_tz: v.client_tz, status: v.status, start: v.start, end: v.end, seats: v.seats, total_cents: v.total_cents, name: v.name, email: v.email, phone: v.phone, visio_url: v.status === "pending_payment" ? "" : v.visio_url, provider: v.provider_name ? { name: v.provider_name } : undefined, service: v.service, paid_at: v.paid_at, payment: app.payment.clientView(v, sv),
+      ref: v.ref, email_status: emailStatus(v), lang: v.lang, client_tz: v.client_tz, status: v.status, start: v.start, end: v.end, seats: v.seats, total_cents: v.total_cents, name: v.name, email: v.email, phone: v.phone, visio_url: v.status === "pending_payment" ? "" : v.visio_url, provider: v.provider_name ? { name: v.provider_name } : undefined, service: v.service, paid_at: v.paid_at, payment: app.payment.clientView(v, sv),
       can_modify: (v.status === "confirmed" || v.status === "pending_payment") && v.start > Date.now() && (!lim || v.start - Date.now() >= lim * 3600000), cancel_limit_hours: lim,
     };
   }

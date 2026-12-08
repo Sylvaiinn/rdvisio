@@ -8,12 +8,16 @@ const P = require("./policies");
 const Hol = require("./holidays");
 const I = require("./i18n");
 const E = require("./emailtpl");
+const { VALIDATE, INTEGRATION_KEYS } = require("./settings");
 
 const LOCATIONS = ["onsite", "phone", "visio", "customer"];
 const VISIO = ["none", "link", "jitsi"];
 const slugify = (s) => String(s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 50) || "service";
 const hm = (s) => { const m = /^(\d{1,2}):(\d{2})$/.exec(s || ""); if (!m || +m[1] > 24 || +m[2] > 59) throw new U.HttpError(400, "Heure invalide (HH:MM)."); return +m[1] * 60 + +m[2]; };
 const toHm = (n) => `${U.pad(Math.floor(n / 60))}:${U.pad(n % 60)}`;
+const SLOT_STEPS = [5, 10, 15, 20, 30, 60];
+/** Pas des créneaux : null (= durée du service) ou 5, 10, 15, 20, 30, 60 minutes. */
+const slotStep = (v) => { if (v === null || v === "") return null; const n = Number(v); if (!SLOT_STEPS.includes(n)) throw new U.HttpError(400, "err.slot_step_invalid"); return n; };
 const int = (v, min, max, label) => { const n = Number(v); if (!Number.isInteger(n) || n < min || n > max) throw new U.HttpError(400, `${label} invalide (${min} à ${max}).`); return n; };
 
 function register(app, router) {
@@ -209,6 +213,7 @@ function register(app, router) {
     if (b.min_notice_min !== undefined) set("min_notice_min", int(b.min_notice_min, 0, 43200, "Délai minimal"));
     if (b.max_days_ahead !== undefined) set("max_days_ahead", int(b.max_days_ahead, 1, 730, "Horizon"));
     if (b.step_min !== undefined) set("step_min", int(b.step_min, 0, 720, "Pas"));
+    if (b.slot_step !== undefined) set("slot_step", slotStep(b.slot_step));
     if (b.active !== undefined) set("active", b.active ? 1 : 0);
     if (b.position !== undefined) set("position", int(b.position, 0, 10000, "Position"));
     if (b.require_phone !== undefined) set("require_phone", b.require_phone ? 1 : 0);
@@ -478,12 +483,19 @@ function register(app, router) {
   });
   router.put("/api/admin/settings", (c) => {
     const ctx = A(c, "config:write");
-    const b = c.body || {}; const keys = Object.keys(b);
-    for (const k of keys) { if (k === "ical_token") throw new U.HttpError(400, "Réglage inconnu."); }
+    const b = c.body || {}; const confirm = b.confirm === true; const keys = Object.keys(b).filter((k) => k !== "confirm");
+    for (const k of keys) { if (k === "ical_token") throw new U.HttpError(400, "Réglage inconnu."); if (INTEGRATION_KEYS.includes(k)) throw new U.HttpError(400, "err.integ_use_route"); }
     if (keys.includes("busy_allow_private") && c.token) throw new U.HttpError(403, "Réservé à la session web.");
+    // changement de fuseau avec des rendez-vous futurs : leurs heures affichées changent, confirmation explicite requise (n10)
+    const tzFrom = settings.get("tz"); let tzCount = 0;
+    if (keys.includes("tz") && VALIDATE.tz(b.tz) && b.tz !== tzFrom) {
+      tzCount = num(db.prepare("SELECT COUNT(*) c FROM bookings WHERE status IN ('confirmed','pending_payment') AND start_ts > ?").get(Date.now()).c);
+      if (tzCount > 0 && !confirm) throw new U.HttpError(409, "err.tz_change_confirm", { count: tzCount, code: "tz_change_confirm", from: tzFrom, to: b.tz }, { count: tzCount });
+    }
     const smsBefore = settings.get("sms_enabled");
     tx(db, () => { for (const k of keys) settings.set(k, b[k]); });
     audit.log(ctx, "settings.updated", { type: "settings" }, { keys });
+    if (tzCount > 0 && settings.get("tz") !== tzFrom) audit.log(ctx, "settings.tz_changed", { type: "settings" }, { from: tzFrom, to: settings.get("tz"), future_bookings: tzCount });
     if (keys.includes("sms_enabled") && settings.get("sms_enabled") !== smsBefore) audit.log(ctx, "sms.enabled", { type: "settings" }, { enabled: settings.get("sms_enabled") });
     c.json(200, { settings: settings.all() });
   });
@@ -493,13 +505,35 @@ function register(app, router) {
     audit.log(ctx, "settings.ical_regenerated", { type: "settings" });
     c.json(200, { ical_url: `${cfg.publicUrl}/ical/${settings.get("ical_token")}.ics` });
   });
+  /* ---------- intégrations : MCP, webhooks sortants, SIEM (n13) ---------- */
+  router.get("/api/admin/integrations", (c) => { A(c, "config:write"); c.json(200, app.integrations.view()); });
+  router.put("/api/admin/integrations", (c) => {
+    const ctx = A(c, "config:write"); if (c.token) throw new U.HttpError(403, "Réservé à la session web.");
+    const changed = tx(db, () => app.integrations.save(c.body));
+    audit.log(ctx, "integrations.updated", { type: "settings" }, { changed });
+    c.json(200, app.integrations.view());
+  });
   router.get("/api/admin/templates", (c) => { A(c, "config:read"); c.json(200, { items: TEMPLATES.map((t) => ({ id: t.id, name: t.name, description: t.description, services: t.services.map((s) => s.name) })) }); });
   router.post("/api/admin/templates/:id/apply", (c) => {
     const ctx = A(c, "config:write");
     const t = TEMPLATES.find((x) => x.id === c.params.id); if (!t) throw new U.HttpError(404, "Modèle introuvable.");
+    const key = (n) => String(n).trim().toLowerCase();
+    const haveSvc = new Set(db.prepare("SELECT name FROM services").all().map((x) => key(x.name)));
+    const haveRes = new Map(db.prepare("SELECT id,name FROM resources").all().map((x) => [key(x.name), x.id]));
+    const newSvc = t.services.filter((s) => !haveSvc.has(key(s.name))), skipped = t.services.filter((s) => haveSvc.has(key(s.name))).map((s) => s.name);
+    const newRes = (t.resources || []).filter((r) => !haveRes.has(key(r.name)));
+    // instance non vide : on liste ce qui sera créé et on exige confirm:true (n12)
+    const nonEmpty = haveSvc.size > 0 || haveRes.size > 0;
+    if (nonEmpty && (c.body || {}).confirm !== true) {
+      const details = [...newRes.map((r) => ({ type: "resource", name: r.name })), ...newSvc.map((s) => ({ type: "service", name: s.name })), { type: "vocab", name: Object.values(t.vocab).join(" / ") }];
+      const items = details.map((d) => ({ resource: "Ressource : ", service: "Service : ", vocab: "Vocabulaire remplacé : " }[d.type] + d.name));
+      throw new U.HttpError(409, "err.template_confirm", { code: "template_confirm", items, details, skipped });
+    }
     const created = tx(db, () => {
       let resIds = [];
       for (const r of t.resources || []) {
+        const ex = haveRes.get(key(r.name));
+        if (ex) { resIds.push(ex); continue; }
         const rr = db.prepare("INSERT INTO resources(name,kind,position) VALUES(?,?,?)").run(r.name, r.kind || "room", 0);
         resIds.push(num(rr.lastInsertRowid));
       }
@@ -509,19 +543,19 @@ function register(app, router) {
         else resIds = [num(db.prepare("INSERT INTO resources(name,kind) VALUES('Agenda principal','person')").run().lastInsertRowid)];
       }
       for (const rid of resIds) {
-        if (db.prepare("SELECT COUNT(*) c FROM availability WHERE resource_id=?").get(rid).c > 0 && !(t.resources || []).length) continue;
+        if (db.prepare("SELECT COUNT(*) c FROM availability WHERE resource_id=?").get(rid).c > 0) continue; // horaires déjà saisis : jamais de doublon
         for (const h of t.hours) for (const d of h.days) db.prepare("INSERT INTO availability(resource_id,weekday,start_min,end_min) VALUES(?,?,?,?)").run(rid, d, hm(h.start), hm(h.end));
       }
       const ids = [];
-      for (const s of t.services) {
+      for (const s of newSvc) {
         const d = svcData({ questions: [], ...s });
         ids.push(insertService(d, (t.resources || []).length ? resIds : []));
       }
       for (const [k, v] of Object.entries({ vocab: t.vocab })) settings.set(k, v);
       return ids;
     });
-    audit.log(ctx, "template.applied", { type: "template", id: t.id }, { services: created.length });
-    c.json(200, { created: created.length });
+    audit.log(ctx, "template.applied", { type: "template", id: t.id }, { services: created.length, skipped: skipped.length, confirmed: nonEmpty });
+    c.json(200, { created: created.length, skipped });
   });
 
   /* ---------- utilisateurs ---------- */
@@ -704,6 +738,10 @@ function register(app, router) {
   router.post("/api/admin/bookings/:id/paid", (c) => {
     const ctx = A(c, "bookings:write"); const b = ownBooking(c, c.params.id);
     c.json(200, app.payment.markPaid(ctx, b.id, { via: c.token ? "api" : "admin" }).booking);
+  });
+  router.post("/api/admin/bookings/:id/restore-paid", (c) => {
+    const ctx = A(c, "bookings:write"); const b = ownBooking(c, c.params.id);
+    c.json(200, app.payment.restorePaid(ctx, b.id, { via: c.token ? "api" : "admin" }));
   });
   const payStatus = () => ({ enabled: settings.get("payment_enabled"), expiry_min: settings.get("payment_expiry_min"), webhook: { configured: app.payment.hasSecret(), active: app.payment.webhookEnabled(), url: `${cfg.publicUrl}/api/public/payment/confirm` } });
   router.get("/api/admin/payment", (c) => { A(c, "config:read"); c.json(200, payStatus()); });
