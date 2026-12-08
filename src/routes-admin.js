@@ -122,7 +122,7 @@ function register(app, router) {
   router.get("/api/admin/stats", (c) => { A(c, "bookings:read"); c.json(200, bookings.stats(+c.query.from || Date.now() - 30 * 864e5, +c.query.to || Date.now(), auth.allowedServices(c))); });
 
   /* ---------- rendez-vous ---------- */
-  router.get("/api/admin/bookings", (c) => { A(c, "bookings:read"); c.json(200, { items: bookings.list(c.query, auth.allowedServices(c)) }); });
+  router.get("/api/admin/bookings", (c) => { A(c, "bookings:read"); const al = auth.allowedServices(c); c.json(200, { items: bookings.list(c.query, al) }, { "x-total-count": bookings.count(c.query, al) }); });
   router.get("/api/admin/bookings/export", (c) => {
     A(c, "bookings:read");
     const rows = bookings.list({ ...c.query, limit: 1000 }, auth.allowedServices(c));

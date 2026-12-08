@@ -10,7 +10,7 @@ cp .env.example .env        # renseigner PUBLIC_URL au minimum
 docker compose up -d --build
 ```
 
-Ouvrez `PUBLIC_URL/admin` : l'assistant crée le compte propriétaire. Puis **Personnalisation → Modèles métier** pour partir d'un exemple (conseil, beauté, santé, formation, domicile, association), ou **Services** pour créer les vôtres. La page publique est sur `/book`.
+Ouvrez `PUBLIC_URL/admin` : l'assistant crée le compte propriétaire. Puis **Offre → Services → Modèles métier** pour partir d'un exemple (conseil, beauté, santé, formation, domicile, association), ou **Services** pour créer les vôtres. La page publique est sur `/book`.
 
 Le conteneur n'écoute par défaut que sur `127.0.0.1:3000` : placez-le derrière un reverse proxy HTTPS (Caddy, nginx, Traefik, HAProxy) et mettez `TRUST_PROXY=1`. Sans HTTPS, les cookies sécurisés et le SSO ne fonctionnent pas.
 
@@ -31,7 +31,9 @@ rdv.example.org {
 | Visioconférence | aucune, lien fixe (Zoom, Meet, Teams…) ou salle Jitsi générée par rendez-vous (nom imprévisible, serveur Jitsi au choix) |
 | Client | lien privé par rendez-vous : voir, déplacer, annuler, ajouter à son agenda (.ics), sans compte ; liste d'attente prévenue quand une place se libère |
 | E-mails | confirmation avec .ics, annulation, déplacement, rappels (par défaut J-1 et H-2), copie au professionnel ; **serveur SMTP configurable dans l'interface** (Gmail avec mot de passe d'application, Resend, Brevo, OVH…), mot de passe chiffré, bouton de test |
-| Personnalisation | nom, couleur, logo, accroche, textes, vocabulaire (client → patient…), pied de page, mentions légales, modèles métier |
+| Apparence | nom, couleur, logo, accroche, textes, vocabulaire (client → patient…), pied de page, mentions légales |
+| Offre | services (avec modèles métier), agendas et horaires, paiement par lien externe, réglages de la liste d'attente |
+| Système | fuseau horaire, rappels, limites anti-abus, état de l'instance, flux iCal, intégrations |
 | Intégration | page embarquable (`?embed=1`, `EMBED_ORIGINS`), flux iCalendar, API REST, webhooks signés, serveur MCP |
 | Équipe | rôles propriétaire / administrateur / équipe, double authentification TOTP (QR code, codes de secours), connexion OpenID Connect et Google réglée dans l'interface |
 | Interface | agenda hebdomadaire (clic pour créer), tableau de bord, calendrier mensuel côté client, thème clair/sombre automatique, police Inter embarquée (aucune ressource externe) |
