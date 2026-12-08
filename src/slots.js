@@ -54,7 +54,7 @@ function make(db, settings) {
     if (!resources.length) return { free: [], full: [] };
     const all = !!service.require_all_resources;
     const dur = service.duration_min * MIN;
-    const step = Math.max(service.step_min || service.duration_min, 5) * MIN;
+    const step = Math.max(service.slot_step || service.step_min || service.duration_min, 5) * MIN; // slot_step (n14) prime sur l'ancien step_min
     const earliest = opts.ignoreNotice ? 0 : now + P.noticeMin(service) * MIN;
     const latest = opts.ignoreNotice ? Infinity : now + service.max_days_ahead * 864e5;
     const rangeStart = U.zonedToUtc(f.y, f.m, f.d, 0, 0, tz);

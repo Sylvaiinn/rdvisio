@@ -256,7 +256,8 @@ test("SMTP : configuration par l'interface, mot de passe chiffré et jamais relu
 });
 
 test("modèles métier : application et vocabulaire", async () => {
-  const r = await post("/api/admin/templates/conseil/apply", {}, S);
+  assert.equal((await post("/api/admin/templates/conseil/apply", {}, S)).status, 409); // instance non vide : confirmation requise (v19 n12)
+  const r = await post("/api/admin/templates/conseil/apply", { confirm: true }, S);
   assert.equal(r.status, 200); assert.equal(r.json.created, 3);
   const cfg = (await t.api("GET", "/api/public/config")).json;
   assert.equal(cfg.vocab.provider, "consultant");
@@ -266,7 +267,7 @@ test("modèles métier : application et vocabulaire", async () => {
 test("réglages : validation et en-têtes de sécurité", async () => {
   let r = await t.api("PUT", "/api/admin/settings", { brand_color: "rouge" }, S);
   assert.equal(r.status, 400);
-  r = await t.api("PUT", "/api/admin/settings", { brand_name: "Cabinet Test", brand_color: "#aa3300", tz: "Europe/Zurich" }, S);
+  r = await t.api("PUT", "/api/admin/settings", { brand_name: "Cabinet Test", brand_color: "#aa3300", tz: "Europe/Zurich", confirm: true }, S);
   assert.equal(r.status, 200);
   const css = await t.api("GET", "/theme.css"); assert.match(css.text, /#aa3300/);
   const page = await fetch(t.base + "/admin");

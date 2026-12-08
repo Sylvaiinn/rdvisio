@@ -373,5 +373,20 @@
   "manage.new_slot": "Nouveau créneau : {when}",
   "manage.confirm_move": "Confirmer le déplacement",
   "manage.pick_other": "Choisir un autre horaire",
-  "wlp.confirm_leave": "Vous désinscrire de la liste d'attente ?"
+  "wlp.confirm_leave": "Vous désinscrire de la liste d'attente ?",
+  "err.slot_step_invalid": "Pas des créneaux invalide : 5, 10, 15, 20, 30 ou 60 minutes, ou vide (durée du service).",
+  "err.integ_invalid": "Réglages d'intégration invalides.",
+  "err.integ_siem_url": "Adresse SIEM invalide : une URL http(s) sans identifiants est attendue.",
+  "err.integ_use_route": "Ce réglage se modifie depuis la page Intégrations.",
+  "err.tz_change_confirm": "Changer le fuseau horaire modifie l'heure affichée de {count} rendez-vous à venir. Confirmez pour continuer.",
+  "err.template_confirm": "Ce modèle va ajouter des éléments à une configuration existante. Confirmez pour continuer.",
+  "err.restore_not_cancelled": "Seule une réservation annulée peut être rétablie.",
+  "err.restore_slot_taken": "Le créneau n'est plus libre : la réservation ne peut pas être rétablie. Proposez une autre heure au client ou remboursez-le.",
+  "mail.late_pay.subject": "Paiement reçu après expiration : réservation {ref}",
+  "mail.late_pay.body": "Un paiement est arrivé pour la réservation {ref} de {name}, déjà annulée faute de paiement dans le délai. Elle n'a pas été rétablie : vous pouvez le faire depuis l'administration si le créneau est encore libre, sinon remboursez le client.",
+  "done.email_not_sent": "L'e-mail de confirmation n'a pas pu être envoyé. Conservez le lien de gestion ci-dessous.",
+  "done.email_disabled": "Ce site n'envoie pas d'e-mails : conservez le lien de gestion ci-dessous.",
+  "done.link_label": "Lien de gestion (à conserver)",
+  "done.link_copy": "Copier le lien",
+  "done.link_copied": "Lien copié."
 }

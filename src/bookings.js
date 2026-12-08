@@ -35,7 +35,7 @@ function make(app) {
     return {
       id: b.id, ref: b.ref, status: b.status, start: b.start_ts, end: b.end_ts, name: b.name, email: b.email, phone: b.phone,
       notes: b.notes, answers: JSON.parse(b.answers || "{}"), resource_id: b.resource_id, resource_ids: ridsOf(b), seats, total_cents: s ? s.price_cents * seats : 0, visio_url: b.visio_url, source: b.source,
-      provider_name: provider, resource_chosen: !!b.resource_chosen, sms_consent: !!b.sms_consent, paid_at: b.paid_at || null, payment_expires_at: b.payment_expires_at || null, lang: b.lang || null, client_tz: b.client_tz || null, created_at: b.created_at, updated_at: b.updated_at, sequence: b.seq || 0, cancel_reason: b.cancel_reason,
+      provider_name: provider, resource_chosen: !!b.resource_chosen, sms_consent: !!b.sms_consent, paid_at: b.paid_at || null, late_payment: !!b.late_payment, payment_expires_at: b.payment_expires_at || null, lang: b.lang || null, client_tz: b.client_tz || null, created_at: b.created_at, updated_at: b.updated_at, sequence: b.seq || 0, cancel_reason: b.cancel_reason,
       service: s ? { id: s.id, slug: s.slug, name: s.name, duration_min: s.duration_min, location: s.location, location_detail: s.location_detail, price_cents: s.price_cents, deposit_cents: s.deposit_cents || 0, currency: s.currency, max_seats: s.max_seats || 1, cancel_limit_hours: P.cancelLimitHours(s, settings) } : null,
       ...extra,
     };
@@ -240,6 +240,6 @@ function make(app) {
     return { total: rows.length, ...by, noshow_rate: held ? +(by.noshow / held).toFixed(3) : 0, weekday, hours, per_service: perService };
   }
 
-  return { ridsOf, pinnedResource, getService: (id) => getService.get(id), create, cancel, move, setStatus, update, list, view, getById, rawByToken, stats, openCount, visioFor };
+  return { setRids, ridsOf, pinnedResource, getService: (id) => getService.get(id), create, cancel, move, setStatus, update, list, view, getById, rawByToken, stats, openCount, visioFor };
 }
 module.exports = { make };

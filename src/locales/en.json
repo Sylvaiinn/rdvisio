@@ -373,5 +373,20 @@
   "manage.new_slot": "New time slot: {when}",
   "manage.confirm_move": "Confirm the move",
   "manage.pick_other": "Choose another time",
-  "wlp.confirm_leave": "Remove yourself from the waiting list?"
+  "wlp.confirm_leave": "Remove yourself from the waiting list?",
+  "err.slot_step_invalid": "Invalid slot step: 5, 10, 15, 20, 30 or 60 minutes, or empty (service duration).",
+  "err.integ_invalid": "Invalid integration settings.",
+  "err.integ_siem_url": "Invalid SIEM address: an http(s) URL without credentials is expected.",
+  "err.integ_use_route": "This setting is changed from the Integrations page.",
+  "err.tz_change_confirm": "Changing the time zone changes the displayed time of {count} upcoming appointments. Confirm to continue.",
+  "err.template_confirm": "This template will add items to an existing configuration. Confirm to continue.",
+  "err.restore_not_cancelled": "Only a cancelled booking can be restored.",
+  "err.restore_slot_taken": "The slot is no longer free: the booking cannot be restored. Offer the client another time or refund them.",
+  "mail.late_pay.subject": "Payment received after expiry: booking {ref}",
+  "mail.late_pay.body": "A payment arrived for booking {ref} from {name}, which was already cancelled because payment was not received in time. It has not been restored: you can do so from the admin if the slot is still free, otherwise refund the client.",
+  "done.email_not_sent": "The confirmation email could not be sent. Keep the management link below.",
+  "done.email_disabled": "This site does not send emails: keep the management link below.",
+  "done.link_label": "Management link (keep it)",
+  "done.link_copy": "Copy link",
+  "done.link_copied": "Link copied."
 }

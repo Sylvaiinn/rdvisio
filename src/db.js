@@ -170,6 +170,11 @@ ALTER TABLE resources ADD COLUMN photo_hash TEXT;
 ALTER TABLE bookings ADD COLUMN resource_chosen INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE waitlist ADD COLUMN resource_id INTEGER REFERENCES resources(id) ON DELETE SET NULL;
 `,
+// Migration 9 (v19-feat, isolée) : pas des créneaux par service (NULL = durée du service) ; indicateur « payé après expiration ».
+`
+ALTER TABLE services ADD COLUMN slot_step INTEGER;
+ALTER TABLE bookings ADD COLUMN late_payment INTEGER NOT NULL DEFAULT 0;
+`,
 ];
 
 function open(file) {
