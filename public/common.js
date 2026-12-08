@@ -41,7 +41,18 @@ const MYTZ = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZ
 const myTzWanted = () => { try { return localStorage.getItem("rdv.mytz") === "1"; } catch { return false; } };
 const showMyTz = () => !!MYTZ && MYTZ !== TZ && myTzWanted();
 const myTime = (ms) => fmt(ms, { hour: "2-digit", minute: "2-digit" }, MYTZ);
-const myTimeFull = (ms) => t("book.my_time", { time: fmt(ms, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }, MYTZ), tz: MYTZ.replace(/_/g, " ") });
+const myTimeFull = (ms) => t("book.my_time", { time: fmt(ms, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }, MYTZ), tz: tzLabel(MYTZ, ms) });
+/** Fuseau lisible : nom de ville et décalage (Paris, UTC+1) au lieu de l'identifiant IANA brut. */
+function tzLabel(tz, ms = Date.now()) {
+  if (tz === "UTC" || tz === "Etc/UTC") return "UTC";
+  const city = String(tz).split("/").pop().replace(/_/g, " ");
+  try {
+    const off = new Intl.DateTimeFormat(I18N.intl, { timeZone: tz, timeZoneName: "shortOffset" }).formatToParts(new Date(ms)).find((p) => p.type === "timeZoneName");
+    return off && off.value !== city ? `${city}, ${off.value}` : city;
+  } catch { return city; }
+}
+/** Jour AAAA-MM-JJ (fuseau de l'établissement) -> libellé long localisé. */
+function fmtDayKey(k) { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(k || ""); return m ? fmtDay(zoned(+m[1], +m[2], +m[3], 12, 0)) : String(k || ""); }
 const pad = (n) => String(n).padStart(2, "0");
 function parts(ms, tz = TZ) {
   const o = {}; for (const p of new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(new Date(ms))) o[p.type] = +p.value;
@@ -62,10 +73,54 @@ const LOC = dict("loc.", ["onsite", "phone", "visio", "customer"]);
 const STATUS = dict("status.", ["confirmed", "pending_payment", "cancelled", "done", "noshow"]);
 
 function toast(msg, bad) {
-  const t = h("div", { class: "toast" + (bad ? " bad" : ""), role: "status" }, msg);
-  document.body.append(t); setTimeout(() => t.remove(), 3800);
+  const t = h("div", { class: "toast" + (bad ? " bad" : ""), role: bad ? "alert" : "status" }, msg);
+  document.body.append(t); setTimeout(() => t.remove(), bad ? 9000 : 3800);
 }
+/* ---------- accessibilité des pages publiques ---------- */
+let pubLive = null;
+/** Annonce polie pour lecteur d'écran (région persistante, hors de la zone réaffichée). */
+function pubAnnounce(msg) {
+  if (!pubLive) { pubLive = h("div", { class: "sr-only", role: "status", "aria-live": "polite", "aria-atomic": "true" }); document.body.append(pubLive); }
+  pubLive.textContent = "";
+  setTimeout(() => { pubLive.textContent = msg; }, 60);
+}
+const pubTitle = (...parts) => { document.title = parts.filter(Boolean).join(" — "); };
+const pubMain = (...kids) => h("main", { id: "main", tabindex: "-1" }, ...kids);
+const pubSkip = () => h("a", { class: "skip", href: "#main", on: { click: (e) => { e.preventDefault(); const m = $("#main"); if (m) m.focus(); } } }, t("a11y.skip"));
+const pubReduced = () => !!(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches);
+const pubScrollTop = () => window.scrollTo({ top: 0, behavior: pubReduced() ? "auto" : "smooth" });
+/** Pluriel simple : clé_one pour 1, clé_other sinon. */
+const pubPlural = (base, n, vars) => t(base + (n === 1 ? "_one" : "_other"), { n, ...vars });
 function notice(msg, kind = "err") { return h("div", { class: "notice " + kind, role: kind === "err" ? "alert" : "status" }, msg); }
+/* Garde de contraste de la couleur de marque (WCAG) : texte noir ou blanc sur la marque (--on-brand), encre des liens
+   (--brand-ink) assombrie ou éclaircie jusqu'à 4,5:1, anneau de focus (--focus) si la marque est trop claire. Logique pure, testée. */
+const BG_LIGHT = [255, 255, 255], BG_DARK = [28, 28, 27], INK_DARK = [17, 17, 17];
+const lumOf = (c) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]); };
+const ratioOf = (a, b) => { const x = lumOf(a), y = lumOf(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+const mixRgb = (a, b, pa) => a.map((v, i) => Math.round(v * pa / 100 + b[i] * (100 - pa) / 100));
+const hexOf = (c) => "#" + c.map((v) => v.toString(16).padStart(2, "0")).join("");
+function parseHex(s) { const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(s || "").trim()); if (!m) return null; let x = m[1]; if (x.length === 3) x = [...x].map((c) => c + c).join(""); return [0, 2, 4].map((i) => parseInt(x.slice(i, i + 2), 16)); }
+function brandGuard(hex, dark) {
+  const brand = parseHex(hex); if (!brand) return null;
+  const surface = dark ? BG_DARK : BG_LIGHT, weak = mixRgb(brand, surface, dark ? 24 : 9);
+  let onBrand = ratioOf(brand, BG_LIGHT) >= ratioOf(brand, INK_DARK) ? BG_LIGHT : INK_DARK;
+  if (ratioOf(brand, onBrand) < 4.5) onBrand = ratioOf(brand, BG_LIGHT) >= ratioOf(brand, [0, 0, 0]) ? BG_LIGHT : [0, 0, 0]; // teintes moyennes : noir pur
+  const toward = dark ? BG_LIGHT : [0, 0, 0], start = dark ? 55 : 82;
+  let p = start, ink = mixRgb(brand, toward, p);
+  while (p > 0 && !(ratioOf(ink, surface) >= 4.5 && ratioOf(ink, weak) >= 4.5)) { p -= 2; ink = mixRgb(brand, toward, p); }
+  return { onBrand: hexOf(onBrand), ink: hexOf(ink), inkChanged: p !== start, hover: onBrand !== BG_LIGHT ? hexOf(mixRgb(brand, [0, 0, 0], 85)) : null, focus: ratioOf(brand, surface) < 3 ? hexOf(ink) : null };
+}
+function applyBrandGuard() {
+  const el = document.documentElement, st = el.style;
+  for (const k of ["--on-brand", "--brand-ink", "--brand-hover", "--focus"]) st.removeProperty(k);
+  const g = brandGuard(getComputedStyle(el).getPropertyValue("--brand"), !!(window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches));
+  if (!g) return;
+  st.setProperty("--on-brand", g.onBrand);
+  if (g.inkChanged) st.setProperty("--brand-ink", g.ink);
+  if (g.hover) st.setProperty("--brand-hover", g.hover);
+  if (g.focus) st.setProperty("--focus", g.focus);
+}
+if (typeof document !== "undefined") { applyBrandGuard(); if (window.matchMedia) matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyBrandGuard); }
 function applyTheme(cfg) {
   if (cfg && cfg.name) document.title = cfg.title ? `${cfg.title} — ${cfg.name}` : cfg.name;
 }
@@ -124,11 +179,17 @@ function payBlock(b) {
   const p = b && b.status === "pending_payment" ? b.payment : null;
   if (!p || !/^https:\/\//.test(p.url)) return null;
   const left = h("p", { class: "small", style: "margin:6px 0 0", "aria-live": "off" });
-  const tick = () => { if (!p.expires_at) return; const d = p.expires_at - Date.now(); left.textContent = d > 0 ? t("pay.deadline", { left: leftLabel(d) }) : t("pay.deadline_passed"); };
+  const alertBox = h("div", { class: "sr-only", role: "status" }); let stage = 0; // annonce à 5 min, 1 min et à l'échéance seulement
+  const tick = () => {
+    if (!p.expires_at) return; const d = p.expires_at - Date.now();
+    left.textContent = d > 0 ? t("pay.deadline", { left: leftLabel(d) }) : t("pay.deadline_passed");
+    const now = d <= 0 ? 3 : d <= 60000 ? 2 : d <= 300000 ? 1 : 0;
+    if (now > stage) { stage = now; alertBox.textContent = left.textContent; }
+  };
   tick(); if (p.expires_at) { const id = setInterval(() => { if (!left.isConnected) return clearInterval(id); tick(); }, 30000); }
   return h("div", { class: "notice pay", style: "display:block;margin:16px 0" }, h("strong", {}, t("pay.title")),
     h("p", { style: "margin:6px 0" }, t("pay.pending_info")),
     p.amount_cents > 0 ? h("p", { style: "margin:6px 0" }, t("pay.amount", { amount: money(p.amount_cents, p.currency) + " (" + t(p.is_deposit ? "pay.kind_deposit" : "pay.kind_full") + ")" })) : null,
     h("p", { style: "margin:6px 0;white-space:pre-line" }, p.note || t("pay.default_note")),
-    h("p", { style: "margin:10px 0" }, h("a", { class: "btn primary", href: p.url, target: "_blank", rel: "noopener noreferrer" }, t("pay.button"))), p.expires_at ? left : null, h("p", { class: "muted small", style: "margin:8px 0 0" }, t("pay.no_calendar")));
+    h("p", { style: "margin:10px 0" }, h("a", { class: "btn primary", href: p.url, target: "_blank", rel: "noopener noreferrer" }, t("pay.button"))), p.expires_at ? left : null, alertBox, h("p", { class: "muted small", style: "margin:8px 0 0" }, t("pay.no_calendar")));
 }

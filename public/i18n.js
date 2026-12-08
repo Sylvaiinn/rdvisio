@@ -28,7 +28,7 @@ const I18N = (() => {
     const s = document.createElement("select");
     s.className = "lang-pick"; s.setAttribute("aria-label", t("lang.label")); s.title = t("lang.label");
     for (const l of langs) { const o = document.createElement("option"); o.value = l.code; o.textContent = l.name; o.selected = l.code === lang; s.append(o); }
-    s.addEventListener("change", async () => { await set(s.value); onChange && onChange(); });
+    s.addEventListener("change", async () => { await set(s.value); if (onChange) await onChange(); const again = document.querySelector(".lang-pick"); if (again) again.focus(); }); // le focus revient sur le sélecteur reconstruit
     return s;
   }
   return { t, init, set, picker, setVocab: (v) => { vocab = v || {}; }, get lang() { return lang; }, get intl() { return intl; }, get langs() { return langs; }, get hasChoice() { return !!stored(); } };

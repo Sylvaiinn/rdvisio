@@ -53,7 +53,7 @@ function make(app) {
     if (name.length < 2) throw new U.HttpError(400, "err.name_required");
     if (!U.validEmail(email)) throw new U.HttpError(400, "err.email_invalid");
     const phone = U.clean(input.phone || "", 30);
-    if (service.require_phone && !opts.force && phone.length < 6) throw new U.HttpError(400, "err.phone_required");
+    if (service.require_phone && !opts.force && phone.length < 6) throw new U.HttpError(400, phone ? "err.phone_invalid" : "err.phone_required");
     const notes = U.clean(input.notes || "", 2000);
     // consentement « message court » : enregistré seulement si la fonction est active ET le numéro est utilisable (sinon refus net)
     const smsConsent = input.smsConsent === true && settings.get("sms_enabled");

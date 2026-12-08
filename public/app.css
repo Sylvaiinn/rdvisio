@@ -262,3 +262,55 @@ main.login .login-head{text-align:center}main.login .login-head .logo{margin:0 a
 .ptxt strong{font-weight:600}.ptxt small{color:var(--muted);font-size:.84rem;line-height:1.35}
 .rprev{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .pav .ico,.pav svg{width:20px;height:20px}
+
+/* ── Pages publiques (accessibilité, contraste de la marque, calendrier, liste d'attente) ── */
+:root{--field-border:#8a8a85}
+@media (prefers-color-scheme:dark){:root{--field-border:#8d8b84}.toast.bad{color:#111}}
+#app{display:flow-root}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+.skip{position:absolute;left:8px;top:8px;z-index:100;padding:8px 14px;border:2px solid var(--fg);border-radius:var(--r);background:var(--surface);color:var(--fg);font-weight:500}
+.skip:not(:focus){width:1px;height:1px;padding:0;border:0;overflow:hidden;clip-path:inset(50%)}
+main#main:focus{outline:none}
+:focus-visible{outline-color:var(--focus,var(--brand))}
+input,select,textarea{border-color:var(--field-border)}
+input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--focus,var(--brand));outline-offset:1px}
+button.link{min-height:24px}
+.pav{color:var(--brand-ink)}
+/* texte sur la couleur de marque : noir ou blanc selon la luminance (common.js, --on-brand) */
+button.primary,.btn.primary,.cal .day.sel,.cal .day.sel:hover,.time[aria-pressed=true],.week-head div.today b{color:var(--on-brand,#fff)}
+button.primary:hover,.btn.primary:hover{background:var(--brand-hover,var(--brand-ink));border-color:var(--brand-hover,var(--brand-ink))}
+.cal .day.sel,.cal .day.sel:hover{background:var(--brand)}
+.time[aria-pressed=true]{background:var(--brand);border-color:var(--brand)}
+/* calendrier : grille ARIA (lignes et cellules) */
+.cal{display:flex;flex-direction:column;gap:4px}
+.cal [role=row]{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.cal .cell{min-width:0}.cal .cell .day{width:100%}
+.cal .dow{text-transform:none}
+.cal .day.off{display:grid;place-items:center;aspect-ratio:1;border-radius:6px;color:var(--muted);opacity:.5;font-size:.93rem}
+.cal .day.off.today{text-decoration:underline;text-underline-offset:4px}
+.cal-head h3,.times h3{text-transform:none}
+.cal-head h3::first-letter,.times h3::first-letter{text-transform:uppercase}
+.times h3:focus-visible{border-radius:4px}
+.full-msg{margin:0;display:flex;gap:8px;align-items:flex-start;color:var(--muted);font-size:.9rem}.full-msg .ico{margin-top:3px;flex:0 0 auto}
+.chosen .ico{margin-right:8px}
+.field-err{color:var(--bad);font-size:.86rem;margin-top:4px}.field-err:empty{display:none}
+input[aria-invalid=true]{border-color:var(--bad)}
+/* liste d'attente publique */
+.notice.wl{display:block}
+.wl h3{margin:0 0 4px;font-size:.95rem}
+.wl-form{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:flex-end;margin-top:8px}
+.wl-form .wl-f{flex:1 1 160px;min-width:0}.wl-form label{margin:0 0 4px}
+.wl-status{display:flex;gap:8px;align-items:center}.wl-status:empty{display:none}
+.wl-status:focus{outline:none}
+.wlp-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}
+.wlp-brand{font-size:1.05rem;margin:0}
+#wlp-live:focus{outline:none}#wlp-live:empty{display:none}
+/* report par le client : créneau actuel, confirmation */
+.time.cur{border-style:dashed}
+.curslot{margin:0 0 10px;color:var(--muted);font-size:.9rem}
+.mvconfirm{display:block;margin-top:16px}.mvconfirm p{margin:0 0 4px}
+.mvnav{align-items:center}
+#mv{margin-top:20px;padding-top:4px;border-top:1px solid var(--line)}#mv:empty{display:none}#mv #mv-title{margin-top:14px}
+.times h3{outline-offset:-2px}
+.wl-form input,.wl-form select{min-height:38px}
+@media (max-width:600px){.wl-form .wl-f{flex-basis:100%}}
