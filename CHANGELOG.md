@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.7.0]
+
+- Choix du prestataire par le client : option par service (désactivée par défaut), « Sans préférence » toujours proposé, fiche publique d'un agenda (description, photo), créneaux filtrés, prestataire dans la confirmation, la gestion, les courriels, l'ICS et la liste d'attente. Le déplacement par le client conserve le prestataire. Non compatible avec « Exiger toutes les ressources ».
+
 ## [1.6.2]
 
 - Logo : téléversement par glisser-déposer (PNG, JPEG, WebP, GIF ; 512 Ko et 2048 px maximum, SVG refusé), stocké dans la base donc sauvegardé. L'adresse https reste possible. Affiché sur la réservation, la connexion et les courriels HTML.
