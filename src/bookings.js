@@ -25,14 +25,17 @@ function make(app) {
   const ridsOf = (b) => { const r = qRids.all(b.id).map((x) => x.resource_id); return r.length ? r : b.resource_id != null ? [b.resource_id] : []; };
   const setRids = (id, rids) => { db.prepare("DELETE FROM booking_resources WHERE booking_id=?").run(id); for (const r of rids) db.prepare("INSERT OR IGNORE INTO booking_resources(booking_id,resource_id) VALUES(?,?)").run(id, r); };
 
+  const qResName = db.prepare("SELECT name FROM resources WHERE id=?");
   function view(b, extra = {}) {
     if (!b) return null;
     const s = getService.get(b.service_id);
+    // prestataire : seulement si le client l'a choisi lui-même (« sans préférence » : rien n'est affiché)
+    const provider = b.resource_chosen && b.resource_id != null ? (qResName.get(b.resource_id) || {}).name || null : null;
     const seats = b.seats || 1;
     return {
       id: b.id, ref: b.ref, status: b.status, start: b.start_ts, end: b.end_ts, name: b.name, email: b.email, phone: b.phone,
       notes: b.notes, answers: JSON.parse(b.answers || "{}"), resource_id: b.resource_id, resource_ids: ridsOf(b), seats, total_cents: s ? s.price_cents * seats : 0, visio_url: b.visio_url, source: b.source,
-      sms_consent: !!b.sms_consent, paid_at: b.paid_at || null, payment_expires_at: b.payment_expires_at || null, lang: b.lang || null, client_tz: b.client_tz || null, created_at: b.created_at, updated_at: b.updated_at, sequence: b.seq || 0, cancel_reason: b.cancel_reason,
+      provider_name: provider, resource_chosen: !!b.resource_chosen, sms_consent: !!b.sms_consent, paid_at: b.paid_at || null, payment_expires_at: b.payment_expires_at || null, lang: b.lang || null, client_tz: b.client_tz || null, created_at: b.created_at, updated_at: b.updated_at, sequence: b.seq || 0, cancel_reason: b.cancel_reason,
       service: s ? { id: s.id, slug: s.slug, name: s.name, duration_min: s.duration_min, location: s.location, location_detail: s.location_detail, price_cents: s.price_cents, deposit_cents: s.deposit_cents || 0, currency: s.currency, max_seats: s.max_seats || 1, cancel_limit_hours: P.cancelLimitHours(s, settings) } : null,
       ...extra,
     };
@@ -71,19 +74,21 @@ function make(app) {
     if (seats > maxSeats) throw new U.HttpError(400, maxSeats === 1 ? "err.seats_one" : "err.seats_max", undefined, { max: maxSeats });
     // paiement par lien externe : seules les réservations publiques attendent un paiement (admin et API confirment d'emblée)
     const pay = (opts.source || "public") === "public" && app.payment.payable(service);
+    // choix explicite du prestataire : validé avant la transaction, puis imposé au calcul des créneaux (jamais d'autre agenda)
+    const chosenRes = slots.hasChoice(input.provider) ? slots.provider(service, input.provider) : null;
     const result = tx(db, () => {
       if (!opts.force && settings.get("max_open_per_email") <= openCount(email)) throw new U.HttpError(429, "err.too_many_open");
-      const hit = slots.check(service, start, { force: !!opts.force, ignoreNotice: !!opts.force, resourceId: input.resourceId ? +input.resourceId : undefined, seats, now: opts.now, ignoreHold: opts.holdId });
+      const hit = slots.check(service, start, { force: !!opts.force, ignoreNotice: !!opts.force, resourceId: chosenRes || (input.resourceId ? +input.resourceId : undefined), onlyResource: chosenRes || undefined, seats, now: opts.now, ignoreHold: opts.holdId });
       if (!hit) throw new U.HttpError(409, seats > 1 ? "err.seats_short" : "err.slot_taken");
       const ref = newRef();
       const token = U.rand(24);
       const end = start + service.duration_min * MIN;
       const now = Date.now();
-      const r = db.prepare(`INSERT INTO bookings(ref,service_id,resource_id,start_ts,end_ts,block_start,block_end,status,name,email,phone,notes,answers,token_hash,visio_url,source,created_at,updated_at,ip,lang,client_tz,seats,payment_expires_at,token_enc,sms_consent)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+      const r = db.prepare(`INSERT INTO bookings(ref,service_id,resource_id,start_ts,end_ts,block_start,block_end,status,name,email,phone,notes,answers,token_hash,visio_url,source,created_at,updated_at,ip,lang,client_tz,seats,payment_expires_at,token_enc,sms_consent,resource_chosen)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
         ref, service.id, hit.resource_id, start, end, start - service.buffer_before * MIN, end + service.buffer_after * MIN, pay ? "pending_payment" : "confirmed",
         name, email, phone, notes, JSON.stringify(answers), U.sha256(token), visioFor(service, ref), opts.source || "public", now, now, ctx && ctx.ip || null, lang, clientTz, seats,
-        pay ? app.payment.expiryFrom(now) : null, pay ? U.encrypt(cfg.secret, token) : null, smsConsent ? 1 : 0);
+        pay ? app.payment.expiryFrom(now) : null, pay ? U.encrypt(cfg.secret, token) : null, smsConsent ? 1 : 0, chosenRes ? 1 : 0);
       const id = num(r.lastInsertRowid);
       setRids(id, hit.resource_ids || [hit.resource_id]);
       return { id, token };
@@ -119,6 +124,11 @@ function make(app) {
     return v;
   }
 
+  /** Agenda à conserver lors d'un déplacement : celui que le client a choisi (option encore active), sauf saisie forcée du professionnel. */
+  function pinnedResource(b, service, opts = {}) {
+    return b.resource_chosen && b.resource_id != null && service.client_choice && !opts.force ? b.resource_id : undefined;
+  }
+
   function move(ctx, id, start, opts = {}) {
     const b = db.prepare("SELECT * FROM bookings WHERE id=?").get(id);
     if (!b) throw new U.HttpError(404, "err.booking_not_found");
@@ -132,7 +142,8 @@ function make(app) {
     }
     const oldRids = ridsOf(b);
     tx(db, () => {
-      const hit = slots.check(service, start, { force: !!opts.force, ignoreNotice: !!opts.force, ignoreBooking: id, seats: b.seats || 1 });
+      const pinned = pinnedResource(b, service, opts);
+      const hit = slots.check(service, start, { force: !!opts.force, ignoreNotice: !!opts.force, ignoreBooking: id, seats: b.seats || 1, onlyResource: pinned });
       if (!hit) throw new U.HttpError(409, "err.slot_taken");
       const end = start + service.duration_min * MIN;
       db.prepare("UPDATE bookings SET seq=seq+1, start_ts=?,end_ts=?,block_start=?,block_end=?,resource_id=?,updated_at=? WHERE id=?")
@@ -222,6 +233,6 @@ function make(app) {
     return { total: rows.length, ...by, noshow_rate: held ? +(by.noshow / held).toFixed(3) : 0, weekday, hours, per_service: perService };
   }
 
-  return { ridsOf, getService: (id) => getService.get(id), create, cancel, move, setStatus, update, list, view, getById, rawByToken, stats, openCount, visioFor };
+  return { ridsOf, pinnedResource, getService: (id) => getService.get(id), create, cancel, move, setStatus, update, list, view, getById, rawByToken, stats, openCount, visioFor };
 }
 module.exports = { make };

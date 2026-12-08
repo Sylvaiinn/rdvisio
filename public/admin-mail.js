@@ -38,7 +38,7 @@ async function mailtplPage(el) {
   layoutSel.addEventListener("change", () => { st.layout = layoutSel.value; refresh(); });
   const langSel = sel("lang", C.langs.map((l) => [l.code, l.name]), st.lang); langSel.addEventListener("change", () => { st.lang = langSel.value; fill(); });
   const svcSel = sel("service", [["", t("am.service_all")], ...C.services.map((s) => [s.id, s.name])], ""); svcSel.addEventListener("change", () => { st.service = svcSel.value; refresh(); });
-  const chips = h("div", { class: "tokchips" }, C.tokens.map((k) => h("button", { type: "button", class: "ghost", style: "border:1px solid var(--line-strong)", on: { click: () => insert(k) } }, `{{${k}}}`)));
+  const chips = h("div", { class: "tokchips" }, C.tokens.map((k) => h("button", { type: "button", class: "ghost", style: "border:1px solid var(--line-strong)", title: k === "provider_name" ? t("am.tok.provider_name") : null, on: { click: () => insert(k) } }, `{{${k}}}`)));
   mount(el, pageHead(t("am.title"), t("am.subtitle")),
     h("div", { class: "card" }, h("h2", {}, t("am.layout")), h("div", { class: "row fit mid" }, layoutSel, h("button", { class: "primary", on: { click: () => run(async () => { await api("PUT", "/api/admin/settings", { email_layout: layoutSel.value }); C.layout = layoutSel.value; toast(t("am.layout_saved")); }) } }, icon("check"), t("am.save"))), h("p", { class: "muted small" }, t("am.layout_hint"))),
     h("div", { class: "card" }, types, h("div", { class: "row" }, field(t("am.lang"), langSel), field(t("am.service"), svcSel)),

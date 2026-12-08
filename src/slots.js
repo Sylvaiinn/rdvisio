@@ -48,7 +48,9 @@ function make(db, settings) {
     if (!f) throw new U.HttpError(400, "err.date_invalid");
     days = Math.min(Math.max(parseInt(days) || 14, 1), 62);
     const seats = Math.max(1, Math.floor(+opts.seats) || 1);
-    const resources = resourcesFor(service);
+    let resources = resourcesFor(service);
+    // choix explicite du client : seul cet agenda est considéré (jamais d'attribution à un autre)
+    if (opts.onlyResource) resources = resources.filter((r) => r.id === opts.onlyResource);
     if (!resources.length) return { free: [], full: [] };
     const all = !!service.require_all_resources;
     const dur = service.duration_min * MIN;
@@ -156,6 +158,15 @@ function make(db, settings) {
     return null;
   }
 
-  return { getSlots, getAllSlots, check, resourcesFor, closures };
+  /** Agenda choisi par le client : option active, service sans ressources combinées, agenda actif et lié. Lève 400 sinon. */
+  function provider(service, id) {
+    if (!service.client_choice || service.require_all_resources) throw new U.HttpError(400, "err.provider_disabled");
+    const n = typeof id === "number" ? id : /^\d{1,12}$/.test(String(id)) ? Number(id) : NaN;
+    if (!Number.isInteger(n) || !resourcesFor(service).some((r) => r.id === n)) throw new U.HttpError(400, "err.provider_invalid");
+    return n;
+  }
+  const hasChoice = (v) => v !== undefined && v !== null && v !== "";
+
+  return { getSlots, getAllSlots, check, resourcesFor, closures, provider, hasChoice };
 }
 module.exports = { make };

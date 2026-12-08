@@ -44,7 +44,7 @@ function make(app) {
     const lang = langOf(b), loc = b.visio_url || b.service.location_detail || locLabel(lang, b.service.location) || "";
     const seq = Number.isInteger(b.sequence) && b.sequence > 0 ? b.sequence : 0;
     const l = ["BEGIN:VEVENT", `UID:${b.ref}@${new URL(cfg.publicUrl).hostname}`, `DTSTAMP:${z(b.updated_at || b.created_at || Date.now())}`, `SEQUENCE:${seq}`,
-      `DTSTART:${z(b.start)}`, `DTEND:${z(b.end)}`, `SUMMARY:${esc(b.service.name + " — " + brand())}`, `LOCATION:${esc(loc)}`, `DESCRIPTION:${esc(I.t(lang, "mail.ics.description", { ref: b.ref }) + ((b.seats || 1) > 1 ? "\n" + I.t(lang, "mail.detail.seats") + " : " + b.seats : ""))}`,
+      `DTSTART:${z(b.start)}`, `DTEND:${z(b.end)}`, `SUMMARY:${esc(b.service.name + " — " + brand())}`, `LOCATION:${esc(loc)}`, `DESCRIPTION:${esc(I.t(lang, "mail.ics.description", { ref: b.ref }) + ((b.seats || 1) > 1 ? "\n" + I.t(lang, "mail.detail.seats") + " : " + b.seats : "") + (b.provider_name ? "\n" + I.t(lang, "mail.detail.provider") + " : " + b.provider_name : ""))}`,
       `STATUS:${method === "CANCEL" || b.status === "cancelled" ? "CANCELLED" : "CONFIRMED"}`];
     if (method !== "PUBLISH") { l.push(`ORGANIZER;CN="${param(brand())}":mailto:${organizerAddr()}`); if (U.validEmail(b.email)) l.push(`ATTENDEE;CN="${param(b.name || b.email)}";ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION:mailto:${b.email}`); }
     l.push("END:VEVENT");
@@ -76,6 +76,7 @@ function make(app) {
       b.visio_url ? [T("mail.detail.visio"), b.visio_url] : [T("mail.detail.place"), b.service.location_detail || locLabel(lang, b.service.location)], [T("mail.detail.ref"), b.ref]];
     if ((b.seats || 1) > 1) rows.splice(3, 0, [T("mail.detail.seats"), String(b.seats) + (b.service.price_cents > 0 ? " — " + I.t(lang, "mail.seats_total", { total: money(lang, b.total_cents, b.service.currency) }) : "")]);
     if (validTz(b.client_tz) && b.client_tz !== tz) rows.splice(2, 0, [T("mail.detail.your_time") + " (" + b.client_tz.replace(/_/g, " ") + ")", when(lang, b.start, b.client_tz)]);
+    if (b.provider_name) rows.splice(1, 0, [T("mail.detail.provider"), U.clean(b.provider_name)]); // seulement si le client a choisi son prestataire
     return rows;
   }
   function values(b, lang, extra = {}) {
@@ -85,7 +86,7 @@ function make(app) {
       date_time: when(lang, b.start), duration: I.t(lang, "book.min", { n: b.service.duration_min }), location: b.visio_url || b.service.location_detail || locLabel(lang, b.service.location),
       ref: b.ref, brand: brand(), appointment: v.appointment, appointment_cap: v.appointment_cap, manage_url: "", cancel_url: "", move_url: "", calendar_url: "", visio_url: b.visio_url || "",
       reason: "", reason_line: "", closure_info: "", payment_url: "", payment_amount: "", payment_note: "", payment_deadline: "", confirm_text: L.text("confirm_text", lang), footer: settings.get("footer") || "",
-      client_time: ct ? I.fmt(lang, b.start, ct, { hour: "2-digit", minute: "2-digit" }) : "", client_tz: ct, timezone: tz, ...extra,
+      provider_name: b.provider_name ? U.clean(b.provider_name) : "", client_time: ct ? I.fmt(lang, b.start, ct, { hour: "2-digit", minute: "2-digit" }) : "", client_tz: ct, timezone: tz, ...extra,
     };
   }
   /** Modèle effectif : texte d'usine de la langue < modèle global (réglage) < modèle propre au service (rappels). */
@@ -174,14 +175,16 @@ function make(app) {
     const date = /^\d{4}-\d{2}-\d{2}$/.test(w.date) ? I.fmt(lang, U.zonedToUtc(+w.date.slice(0, 4), +w.date.slice(5, 7), +w.date.slice(8), 12, 0, tz), tz, { weekday: "long", day: "numeric", month: "long", year: "numeric" }) : w.date;
     const seats = (w.seats || 1) > 1 ? " " + I.t(lang, "wlm.seats", { n: w.seats }) : "";
     const vars = { brand: brand(), name: w.name, service: service.name, date, seats };
+    const pn = w.resource_id != null ? (db.prepare("SELECT name FROM resources WHERE id=?").get(w.resource_id) || {}).name : null;
+    const provLine = pn ? [I.t(lang, "wlm.provider", { name: pn })] : [];
     const unsubAction = unsub ? [{ label: I.t(lang, "wlm.unsub"), url: unsub }] : [];
     if (kind === "joined") {
-      send(w.email, plain(lang, I.t(lang, "wlm.joined.subject", vars), [I.t(lang, "wlm.joined.body", vars)], { actions: unsubAction }), "waitlist");
+      send(w.email, plain(lang, I.t(lang, "wlm.joined.subject", vars), [I.t(lang, "wlm.joined.body", vars), ...provLine], { actions: unsubAction }), "waitlist");
     } else if (kind === "offered") {
       const held = x.until ? I.t(lang, "wlm.offered.held", { until: when(lang, x.until) }) : I.t(lang, "wlm.offered.first");
-      send(w.email, plain(lang, I.t(lang, "wlm.offered.subject", vars), [I.t(lang, "wlm.offered.body", { ...vars, held })], { actions: [{ label: I.t(lang, "wlm.offered.button"), url: x.link, primary: true }, ...unsubAction] }), "waitlist");
+      send(w.email, plain(lang, I.t(lang, "wlm.offered.subject", vars), [I.t(lang, "wlm.offered.body", { ...vars, held }), ...provLine], { actions: [{ label: I.t(lang, "wlm.offered.button"), url: x.link, primary: true }, ...unsubAction] }), "waitlist");
     } else if (kind === "expired") {
-      send(w.email, plain(lang, I.t(lang, "wlm.expired.subject", vars), [I.t(lang, "wlm.expired.body", vars)], { actions: unsubAction }), "waitlist");
+      send(w.email, plain(lang, I.t(lang, "wlm.expired.subject", vars), [I.t(lang, "wlm.expired.body", vars), ...provLine], { actions: unsubAction }), "waitlist");
     }
   }
   /** Compatibilité : délègue à la liste d'attente v2. */

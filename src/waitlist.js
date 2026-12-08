@@ -26,25 +26,31 @@ function make(app) {
   const row = (id) => db.prepare("SELECT * FROM waitlist WHERE id=?").get(id);
   const set = (id, f) => { const k = Object.keys(f); db.prepare(`UPDATE waitlist SET ${k.map((x) => x + "=?").join(",")} WHERE id=?`).run(...k.map((x) => f[x]), id); return row(id); };
 
+  const qResName = db.prepare("SELECT name FROM resources WHERE id=?");
+  const providerName = (w) => (w.resource_id != null ? (qResName.get(w.resource_id) || {}).name || null : null);
+  /** Une place libérée sur ces agendas concerne l'inscrit s'il n'a pas de préférence ou si c'est l'agenda qu'il a choisi. */
+  const matches = (w, rids) => w.resource_id == null || (rids || []).includes(w.resource_id);
+
   function view(w) {
     const sv = getService.get(w.service_id);
     return { id: w.id, service_id: w.service_id, service: sv ? sv.name : null, date: w.date, name: w.name, email: w.email, seats: w.seats || 1, status: w.status,
-      created_at: w.created_at, notified_at: w.notified_at, offered_at: w.offered_at, expires_at: w.expires_at, slot_start: w.slot_start, resolved_at: w.resolved_at, booking_id: w.booking_id };
+      resource_id: w.resource_id ?? null, provider_name: providerName(w), created_at: w.created_at, notified_at: w.notified_at, offered_at: w.offered_at, expires_at: w.expires_at, slot_start: w.slot_start, resolved_at: w.resolved_at, booking_id: w.booking_id };
   }
   const event = (name, w) => { try { app.hooks.emit(name, { waitlist: view(w) }); } catch { /* webhooks facultatifs */ } };
 
   /** Inscription. Retourne { entry, created }. */
-  function join(ctx, service, { date, name, email, seats = 1, lang }) {
+  function join(ctx, service, { date, name, email, seats = 1, lang, provider }) {
     email = lc(email); name = U.clean(name, 120);
     if (!U.validEmail(email) || name.length < 2 || !U.parseDate(date)) throw new U.HttpError(400, "err.invalid_info");
     seats = Number(seats || 1);
     const maxSeats = Math.max(1, Math.min(service.max_seats || 1, service.capacity || 1));
     if (!Number.isInteger(seats) || seats < 1 || seats > maxSeats) throw new U.HttpError(400, "err.seats_invalid");
-    const dup = db.prepare("SELECT * FROM waitlist WHERE service_id=? AND date=? AND email=? COLLATE NOCASE AND (status='waiting' OR (status='offered' AND expires_at IS NOT NULL))").get(service.id, date, email);
+    const resId = app.slots.hasChoice(provider) ? app.slots.provider(service, provider) : null;
+    const dup = db.prepare("SELECT * FROM waitlist WHERE service_id=? AND date=? AND email=? COLLATE NOCASE AND resource_id IS ? AND (status='waiting' OR (status='offered' AND expires_at IS NOT NULL))").get(service.id, date, email, resId);
     if (dup) return { entry: dup, created: false };
-    const r = db.prepare("INSERT INTO waitlist(service_id,date,name,email,created_at,seats,status,lang) VALUES(?,?,?,?,?,?,'waiting',?)").run(service.id, date, name, email, Date.now(), seats, app.L.pick(lang));
+    const r = db.prepare("INSERT INTO waitlist(service_id,date,name,email,created_at,seats,status,lang,resource_id) VALUES(?,?,?,?,?,?,'waiting',?,?)").run(service.id, date, name, email, Date.now(), seats, app.L.pick(lang), resId);
     const entry = row(num(r.lastInsertRowid));
-    app.audit.log(ctx, "waitlist.joined", { type: "service", id: service.id }, { date, seats, entry: entry.id });
+    app.audit.log(ctx, "waitlist.joined", { type: "service", id: service.id }, { date, seats, entry: entry.id, resource: resId });
     app.mail.waitlistMail(entry, service, "joined", { link: `${cfg.publicUrl}/waitlist/${token(entry.id)}` });
     event("waitlist.joined", entry);
     return { entry, created: true };
@@ -53,16 +59,17 @@ function make(app) {
   function offer(w, service, slot, now, holdUntil) {
     const f = { status: "offered", offered_at: now, notified_at: now };
     if (slot) {
-      Object.assign(f, { expires_at: holdUntil, slot_start: slot.start_ts, slot_end: slot.end_ts, block_start: slot.block_start, block_end: slot.block_end, hold_resources: JSON.stringify(slot.rids || []), seats: slot.seats });
+      Object.assign(f, { expires_at: holdUntil, slot_start: slot.start_ts, slot_end: slot.end_ts, block_start: slot.block_start, block_end: slot.block_end, hold_resources: JSON.stringify(w.resource_id != null ? [w.resource_id] : slot.rids || []), seats: slot.seats });
     } else Object.assign(f, { expires_at: null, slot_start: null, slot_end: null, block_start: null, block_end: null, hold_resources: null, resolved_at: null });
     const nw = set(w.id, f);
-    app.mail.waitlistMail(nw, service, "offered", { link: `${cfg.publicUrl}/book/${service.slug}?date=${nw.date}${slot ? "&offer=" + token(nw.id) : ""}`, until: slot ? holdUntil : null, unsub: `${cfg.publicUrl}/waitlist/${token(nw.id)}` });
+    app.mail.waitlistMail(nw, service, "offered", { link: `${cfg.publicUrl}/book/${service.slug}?date=${nw.date}${slot ? "&offer=" + token(nw.id) : ""}${nw.resource_id != null ? "&resource=" + nw.resource_id : ""}`, until: slot ? holdUntil : null, unsub: `${cfg.publicUrl}/waitlist/${token(nw.id)}` });
     event("waitlist.offered", nw);
     return nw;
   }
 
   /** Mode « first » : propose `count` places du créneau `slot` aux premiers inscrits en attente du jour. */
   function offerSlot(slot, serviceId, date, count, now) {
+    // seuls les inscrits dont l'agenda choisi correspond (ou sans préférence) sont concernés
     const service = getService.get(serviceId);
     if (!service) return [];
     const hold = Math.max(1, +settings.get("waitlist_hold_hours") || 24) * HOUR;
@@ -70,7 +77,7 @@ function make(app) {
     if (until <= now) return [];
     const out = [];
     let remaining = count;
-    const rows = db.prepare("SELECT * FROM waitlist WHERE service_id=? AND date=? AND status='waiting' ORDER BY created_at, id").all(serviceId, date);
+    const rows = db.prepare("SELECT * FROM waitlist WHERE service_id=? AND date=? AND status='waiting' ORDER BY created_at, id").all(serviceId, date).filter((w) => matches(w, slot.rids));
     for (const w of rows) {
       if (remaining <= 0) break;
       const seats = Math.min(w.seats || 1, remaining);
@@ -82,13 +89,14 @@ function make(app) {
 
   /** Une place vient de se libérer (annulation ou report d'une réservation `raw`). */
   function onFreed(raw, { rids, now = Date.now() } = {}) {
+    if (!rids) rids = raw.resource_id != null ? [raw.resource_id] : [];
     if (!settings.get("waitlist_enabled")) return [];
     const date = dateOf(raw.start_ts);
     if (settings.get("waitlist_mode") === "first") {
       return offerSlot({ start_ts: raw.start_ts, end_ts: raw.end_ts, block_start: raw.block_start, block_end: raw.block_end, rids: rids || [] }, raw.service_id, date, raw.seats || 1, now);
     }
     const service = getService.get(raw.service_id);
-    const rows = db.prepare("SELECT * FROM waitlist WHERE service_id=? AND date=? AND status='waiting' ORDER BY created_at, id").all(raw.service_id, date);
+    const rows = db.prepare("SELECT * FROM waitlist WHERE service_id=? AND date=? AND status='waiting' ORDER BY created_at, id").all(raw.service_id, date).filter((w) => matches(w, rids));
     return rows.map((w) => offer(w, service, null, now, null));
   }
 
@@ -179,7 +187,7 @@ function make(app) {
     let slot = null, until = null;
     if (start !== undefined && start !== null && start !== "") {
       start = Math.floor(+start);
-      const hit = Number.isFinite(start) && app.slots.check(service, start, { seats: w.seats || 1, now, ignoreNotice: true, ignoreHold: w.id });
+      const hit = Number.isFinite(start) && app.slots.check(service, start, { seats: w.seats || 1, now, ignoreNotice: true, ignoreHold: w.id, onlyResource: w.resource_id != null && service.client_choice ? w.resource_id : undefined });
       if (!hit) throw new U.HttpError(409, "Ce créneau n'est pas libre.");
       const end = start + service.duration_min * 60000;
       slot = { start_ts: start, end_ts: end, block_start: start - service.buffer_before * 60000, block_end: end + service.buffer_after * 60000, rids: hit.resource_ids || [hit.resource_id], seats: w.seats || 1 };

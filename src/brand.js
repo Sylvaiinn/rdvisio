@@ -8,7 +8,7 @@ const MAX_SIDE = 2048;
 const KEY = "logo_upload";
 
 /** Détecte le format par les octets magiques (jamais par l'extension ni le type annoncé) et lit les dimensions. */
-function sniff(buf) {
+function sniff(buf, maxSide = MAX_SIDE) {
   const bad = (msg) => { throw new U.HttpError(400, msg); };
   const head = buf.subarray(0, 512).toString("latin1").replace(/^\uFEFF/, "").trimStart().toLowerCase();
   if (head.startsWith("<svg") || head.startsWith("<?xml") || head.startsWith("<!doctype svg")) bad("Les images SVG sont refusées (elles peuvent contenir du script). Utilisez PNG, JPEG, WebP ou GIF.");
@@ -39,7 +39,7 @@ function sniff(buf) {
     mime = "image/gif"; w = buf.readUInt16LE(6); h = buf.readUInt16LE(8);
   } else bad("Format non reconnu : utilisez PNG, JPEG, WebP ou GIF.");
   if (!w || !h) bad("Dimensions de l'image illisibles : fichier invalide.");
-  if (w > MAX_SIDE || h > MAX_SIDE) bad(`Image trop grande (${w} × ${h} px) : ${MAX_SIDE} px maximum de chaque côté.`);
+  if (w > maxSide || h > maxSide) bad(`Image trop grande (${w} × ${h} px) : ${maxSide} px maximum de chaque côté.`);
   return { mime, w, h };
 }
 

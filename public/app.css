@@ -247,3 +247,18 @@ main.login .login-head{text-align:center}main.login .login-head .logo{margin:0 a
 .logo-box{margin:4px 0 8px}.drop{display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:14px 16px;border:1.5px dashed var(--line-strong);border-radius:var(--r);background:transparent;cursor:default}
 .drop:focus-visible,.drop.over{border-color:var(--brand);outline:none}.drop.over{background:color-mix(in srgb,var(--brand) 6%,transparent)}
 .drop-prev{max-height:44px;max-width:160px;width:auto;object-fit:contain}.drop-txt{flex:1 1 160px}.logo-url{margin-top:10px}.logo-url summary{cursor:pointer;color:var(--muted,#667);font-size:.9rem}
+
+/* choix du prestataire */
+.prov{border:0;padding:0;margin:0 0 22px;min-width:0}
+.prov legend{padding:0;margin-bottom:10px;font-weight:600;font-size:1.05rem}
+.pcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));gap:8px}
+.pcard{position:relative;display:grid;grid-template-columns:44px minmax(0,1fr);gap:12px;align-items:center;margin:0;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r);background:var(--surface);cursor:pointer;font-weight:400}
+.pcard:hover{border-color:var(--brand)}
+.pcard input{position:absolute;opacity:0;width:1px;height:1px;margin:0;pointer-events:none}
+.pcard:has(input:checked){border-color:var(--brand);background:var(--weak);box-shadow:inset 0 0 0 1px var(--brand)}
+.pcard:has(input:focus-visible){outline:2px solid var(--brand);outline-offset:2px}
+.pav{width:44px;height:44px;border-radius:50%;object-fit:cover;background:var(--weak);color:var(--brand);display:grid;place-items:center;font-weight:600;font-size:1.05rem}
+.ptxt{min-width:0;overflow-wrap:anywhere;display:flex;flex-direction:column;gap:1px}
+.ptxt strong{font-weight:600}.ptxt small{color:var(--muted);font-size:.84rem;line-height:1.35}
+.rprev{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.pav .ico,.pav svg{width:20px;height:20px}

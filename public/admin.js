@@ -279,7 +279,7 @@ async function waitlistPage(el) {
   const act = (label, fn, cls) => h("button", { class: cls || "link", on: { click: async () => { try { await fn(); toast("Fait."); waitlistPage(el); } catch (e) { toast(e.message, true); } } } }, label);
   mount(el, h("div", { class: "bar" }, h("h1", {}, "Liste d'attente"), h("span", { class: "muted small" }, `Mode : ${r.mode === "first" ? `premier inscrit (maintien ${r.hold_hours} h)` : "tous les inscrits"}` + (r.enabled ? "" : " — désactivée")), h("span", { class: "muted small" }, Object.entries(r.counts).map(([k, v]) => `${WSTATUS[k] || k} : ${v}`).join(" · "))),
     h("div", { class: "card" }, f), h("div", { class: "card scroll" }, r.items.length ? h("table", {}, h("thead", {}, h("tr", {}, ["Jour", "Service", "Personne", "Places", "Statut", "Inscrit le", ""].map((x) => h("th", {}, x)))), h("tbody", {}, r.items.map((w) => h("tr", {},
-      h("td", {}, w.date), h("td", {}, w.service || "—"), h("td", {}, w.name, h("div", { class: "muted small" }, w.email)), h("td", {}, String(w.seats)),
+      h("td", {}, w.date), h("td", {}, w.service || "—", w.provider_name ? h("div", { class: "muted small" }, w.provider_name) : null), h("td", {}, w.name, h("div", { class: "muted small" }, w.email)), h("td", {}, String(w.seats)),
       h("td", {}, h("span", { class: "badge " + w.status }, WSTATUS[w.status] || w.status), w.expires_at ? h("div", { class: "muted small" }, "jusqu'au " + fmtShortDay(w.expires_at) + " " + fmtTime(w.expires_at)) : null),
       h("td", {}, fmtShortDay(w.created_at) + " " + fmtTime(w.created_at)),
       h("td", { class: "right" }, w.status !== "converted" ? act(w.status === "offered" ? "Renotifier" : "Notifier", () => api("POST", `/api/admin/waitlist/${w.id}/notify`, {})) : null, " ", act("Supprimer", async () => { if (!confirm("Supprimer cette entrée de la liste d'attente ?")) throw new Error("Annulé."); await api("DELETE", "/api/admin/waitlist/" + w.id); }, "link danger")))))) : h("p", { class: "muted" }, "Aucune entrée pour ces critères.")));
@@ -331,7 +331,7 @@ async function servicesPage(el) {
 }
 async function serviceEditor(s = null) {
   let G = null; try { G = (await api("GET", "/api/admin/settings")).settings; } catch {}
-  const n = !s; s = s || { name: "", description: "", duration_min: 30, buffer_before: 0, buffer_after: 0, price_cents: 0, currency: "EUR", location: "onsite", location_detail: "", visio_mode: "none", visio_url: "", capacity: 1, max_seats: 1, require_all_resources: false, min_notice_min: 120, max_days_ahead: 60, step_min: 0, active: true, require_phone: false, color: "#5b4cf5", questions: [], resource_ids: [], payment_url: "", payment_note: "", deposit_cents: 0 };
+  const n = !s; s = s || { name: "", description: "", duration_min: 30, buffer_before: 0, buffer_after: 0, price_cents: 0, currency: "EUR", location: "onsite", location_detail: "", visio_mode: "none", visio_url: "", capacity: 1, max_seats: 1, require_all_resources: false, client_choice: false, min_notice_min: 120, max_days_ahead: 60, step_min: 0, active: true, require_phone: false, color: "#5b4cf5", questions: [], resource_ids: [], payment_url: "", payment_note: "", deposit_cents: 0 };
   const qBox = h("div", {}); let qs = JSON.parse(JSON.stringify(s.questions));
   const drawQ = () => mount(qBox, qs.map((q, i) => h("div", { class: "row", style: "margin-bottom:6px" }, h("input", { value: q.label, placeholder: "Question", on: { input: (e) => q.label = e.target.value } }),
     h("select", { on: { change: (e) => { q.type = e.target.value; drawQ(); } } }, [["text", "Texte court"], ["textarea", "Texte long"], ["select", "Liste"]].map(([v, l]) => h("option", { value: v, selected: q.type === v }, l))),
@@ -356,9 +356,15 @@ async function serviceEditor(s = null) {
     field("Couleur", inp("color", s.color, { type: "color" })), chk("require_phone", s.require_phone, "Téléphone obligatoire"), chk("active", s.active, "Visible et réservable"),
     h("h3", {}, "Agendas concernés"), h("div", {}, RESOURCES.map((r) => h("label", { style: "font-weight:400" }, h("input", { type: "checkbox", name: "res", value: r.id, checked: s.resource_ids.includes(r.id) }), r.name))), h("p", { class: "muted small" }, "Aucun coché = tous les agendas actifs."),
     chk("require_all_resources", s.require_all_resources, "Exiger TOUTES les ressources cochées en même temps (ex. praticien + salle)"), h("p", { class: "muted small" }, "Décoché (défaut) : une seule ressource suffit, choisie selon la priorité de chaque agenda."),
+    chk("client_choice", s.client_choice, "Le client choisit son prestataire"), h("p", { class: "muted small", id: "cc-help" }, "Désactivé (défaut) : l'agenda est attribué automatiquement. Activé : le client voit « Sans préférence » (attribution automatique) puis chaque agenda actif coché ci-dessus, avec sa photo et sa description (voir Agendas et horaires). Le nom de l'agenda est alors public. Incompatible avec « Exiger TOUTES les ressources »."),
     h("h3", {}, "Questions avant le rendez-vous"), qBox);
+  { // les deux options s'excluent : l'une désactive l'autre, avec un message clair
+    const ra = f.querySelector("[name=require_all_resources]"), cc = f.querySelector("[name=client_choice]"), help = f.querySelector("#cc-help");
+    const sync = () => { cc.disabled = ra.checked; if (ra.checked) { cc.checked = false; help.textContent = "Indisponible tant que « Exiger TOUTES les ressources » est coché : le choix du prestataire n'a pas de sens quand plusieurs agendas sont requis ensemble."; } else help.textContent = HELP_CC; };
+    const HELP_CC = help.textContent; ra.addEventListener("change", sync); sync();
+  }
   const save = async () => {
-    const d = fd(f); const body = { name: d.name, description: d.description, duration_min: +d.duration_min, buffer_before: +d.buffer_before, buffer_after: +d.buffer_after, price_cents: +d.price_cents, currency: d.currency.toUpperCase(), capacity: +d.capacity, max_seats: +d.max_seats || 1, require_all_resources: !!d.require_all_resources,
+    const d = fd(f); const body = { name: d.name, description: d.description, duration_min: +d.duration_min, buffer_before: +d.buffer_before, buffer_after: +d.buffer_after, price_cents: +d.price_cents, currency: d.currency.toUpperCase(), capacity: +d.capacity, max_seats: +d.max_seats || 1, require_all_resources: !!d.require_all_resources, client_choice: !!d.client_choice && !d.require_all_resources,
       location: d.location, location_detail: d.location_detail, visio_mode: d.visio_mode, visio_url: d.visio_url, min_notice_min: +d.min_notice_min, cancel_limit_hours: d.cancel_limit_hours === "" ? null : +d.cancel_limit_hours, min_notice_hours: d.min_notice_hours === "" ? null : +d.min_notice_hours, reminder_hours: d.reminder_hours, max_days_ahead: +d.max_days_ahead, step_min: +d.step_min, color: d.color, require_phone: !!d.require_phone, active: !!d.active, payment_url: d.payment_url.trim(), payment_note: d.payment_note, deposit_cents: +d.deposit_cents || 0,
       reminder_tpl: Object.fromEntries(I18N.langs.map((l) => [l.code, { subject: d["rt_subject_" + l.code] || "", body: d["rt_body_" + l.code] || "" }])), resource_ids: [...f.querySelectorAll("[name=res]:checked")].map((x) => +x.value), questions: qs.filter((q) => q.label.trim()) };
     try { await api(n ? "POST" : "PATCH", n ? "/api/admin/services" : "/api/admin/services/" + s.id, body); toast("Enregistré."); shell(); } catch (e) { toast(e.message, true); return false; }
@@ -374,6 +380,7 @@ async function resourcesPage(el) {
   mount(el, h("div", { class: "bar" }, h("h1", {}, "Agendas et horaires"), h("button", { class: "primary", on: { click: () => resourceEditor() } }, "+ Nouvel agenda")),
     h("p", { class: "muted" }, "Un agenda est une personne, une salle ou un équipement. Un rendez-vous occupe l'un de ses agendas ; deux services qui partagent un agenda ne se chevauchent jamais."),
     RESOURCES.map((r) => h("div", { class: "card" }, h("div", { class: "bar" }, h("h2", {}, r.name, " ", h("span", { class: "badge" }, { person: "personne", room: "salle", equipment: "matériel" }[r.kind]), r.active ? null : h("span", { class: "badge cancelled" }, "inactif")), h("button", { on: { click: () => resourceEditor(r) } }, "Modifier")),
+      r.description ? h("p", { class: "muted small" }, r.description) : null,
       h("dl", {}, WD_ORDER.map((d) => [h("dt", {}, WD[d]), h("dd", {}, r.availability.filter((a) => a.weekday === d).map((a) => `${a.start}–${a.end}`).join(", ") || h("span", { class: "muted" }, "fermé"))])))),
     h("div", { class: "card" }, h("div", { class: "bar" }, h("h2", {}, "Indisponibilités (congés, absences)"), h("button", { on: { click: () => excEditor() } }, "+ Bloquer une période")),
       exc.length ? h("table", {}, h("tbody", {}, exc.map((x) => h("tr", {}, h("td", {}, fmtShortDay(x.start_ts) + " " + fmtTime(x.start_ts) + " → " + fmtShortDay(x.end_ts) + " " + fmtTime(x.end_ts)), h("td", {}, x.reason, h("div", { class: "muted small" }, x.resource_id ? (RESOURCES.find((r) => r.id === x.resource_id) || {}).name : "Tous les agendas")),
@@ -418,6 +425,32 @@ function busyEditor(done) {
   ];
   modal("Ajouter un calendrier externe", f, acts);
 }
+/** Description publique : zone de texte avec compteur (280 caractères). */
+function descBox(v) {
+  const ta = h("textarea", { name: "description", maxLength: 280, rows: 3 }, v), cnt = h("div", { class: "muted small", "aria-live": "polite" });
+  const upd = () => { cnt.textContent = `${ta.value.length} / 280`; }; ta.addEventListener("input", upd); upd();
+  return h("div", {}, ta, cnt);
+}
+/** Photo d'un agenda : envoi immédiat (indépendant du bouton Enregistrer), PNG/JPEG/WebP, 256 Ko et 1024 px au plus. */
+function photoBox(r) {
+  const OK = ["image/png", "image/jpeg", "image/webp"], box = h("div", { class: "logo-box" });
+  const draw = () => {
+    const input = h("input", { type: "file", accept: OK.join(","), class: "hidden", on: { change: () => { if (input.files[0]) send(input.files[0]); input.value = ""; } } });
+    mount(box, h("div", { class: "rprev" },
+      r.photo_url ? h("img", { class: "pav", src: r.photo_url, alt: "Photo actuelle", width: 44, height: 44 }) : h("span", { class: "pav", "aria-hidden": "true" }, initial(r.name || "?")),
+      h("div", { class: "row fit" }, h("button", { type: "button", on: { click: () => input.click() } }, r.photo_url ? "Remplacer la photo" : "Choisir une photo"), r.photo_url ? h("button", { type: "button", class: "danger", on: { click: remove } }, "Retirer") : null), input),
+      h("div", { class: "muted small" }, "PNG, JPEG ou WebP, 256 Ko et 1024 px maximum, affichée en rond (préférez une image carrée). Le SVG n'est pas accepté. Sans photo, les initiales sont montrées."));
+  };
+  const send = (file) => run(async () => {
+    if (!OK.includes(file.type) && file.type) throw new Error(file.type === "image/svg+xml" ? "Les images SVG sont refusées (elles peuvent contenir du script)." : "Format non accepté : utilisez PNG, JPEG ou WebP.");
+    if (file.size > 256 * 1024) throw new Error("Image trop lourde : 256 Ko maximum.");
+    const data = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(",")[1] || ""); fr.onerror = () => rej(new Error("Lecture du fichier impossible.")); fr.readAsDataURL(file); });
+    const x = await api("PUT", `/api/admin/resources/${r.id}/photo`, { data }); r.photo_url = x.photo_url; toast("Photo enregistrée."); draw();
+  });
+  const remove = () => run(async () => { await api("DELETE", `/api/admin/resources/${r.id}/photo`); r.photo_url = null; toast("Photo retirée."); draw(); });
+  draw();
+  return h("div", {}, h("label", {}, "Photo (facultative)"), box);
+}
 function resourceEditor(r = null) {
   const n = !r; r = r || { name: "", kind: "person", color: "#5b4cf5", active: true, priority: 0, availability: [{ weekday: 1, start: "09:00", end: "12:00" }, { weekday: 1, start: "14:00", end: "18:00" }] };
   const av = JSON.parse(JSON.stringify(r.availability));
@@ -425,8 +458,9 @@ function resourceEditor(r = null) {
   const draw = () => mount(box, WD_ORDER.map((d) => h("div", { class: "hours" }, h("strong", {}, WD[d]), h("div", {}, av.map((a, i) => a.weekday === d ? h("div", { class: "range" }, h("input", { type: "time", value: a.start, on: { change: (e) => a.start = e.target.value } }), "→", h("input", { type: "time", value: a.end, on: { change: (e) => a.end = e.target.value } }), h("button", { class: "link", on: { click: () => { av.splice(i, 1); draw(); } } }, "✕")) : null),
     h("button", { class: "link", on: { click: () => { av.push({ weekday: d, start: "09:00", end: "17:00" }); draw(); } } }, "+ plage")))));
   draw();
-  const f = h("form", { on: { submit: (e) => e.preventDefault() } }, h("div", { class: "row" }, field("Nom", inp("name", r.name, { required: true })), field("Type", sel("kind", [["person", "Personne"], ["room", "Salle"], ["equipment", "Matériel"]], r.kind))), chk("active", r.active, "Actif"), field("Priorité", inp("priority", r.priority ?? 0, { type: "number", min: 0, max: 10000 }), "Quand une seule ressource suffit : la plus petite valeur est choisie d'abord (à égalité : ordre d'affichage)."), h("h3", {}, "Horaires d'ouverture hebdomadaires"), box);
-  const acts = [{ label: "Enregistrer", class: "primary", run: async () => { const d = fd(f); try { const body = { name: d.name, kind: d.kind, active: !!d.active, priority: +d.priority || 0, availability: av }; await api(n ? "POST" : "PATCH", n ? "/api/admin/resources" : "/api/admin/resources/" + r.id, body); toast("Enregistré."); shell(); } catch (e) { toast(e.message, true); return false; } } }];
+  const f = h("form", { on: { submit: (e) => e.preventDefault() } }, h("div", { class: "row" }, field("Nom", inp("name", r.name, { required: true }), "Ce nom est public : il est montré aux clients quand un service leur laisse choisir leur prestataire, puis dans leurs confirmations et courriels."), field("Type", sel("kind", [["person", "Personne"], ["room", "Salle"], ["equipment", "Matériel"]], r.kind))), chk("active", r.active, "Actif"),
+    field("Description publique (facultative)", descBox(r.description || ""), "Montrée sous le nom quand le client choisit son prestataire. 280 caractères au plus."), n ? h("p", { class: "muted small" }, "La photo pourra être ajoutée après l'enregistrement de l'agenda.") : photoBox(r), field("Priorité", inp("priority", r.priority ?? 0, { type: "number", min: 0, max: 10000 }), "Quand une seule ressource suffit : la plus petite valeur est choisie d'abord (à égalité : ordre d'affichage)."), h("h3", {}, "Horaires d'ouverture hebdomadaires"), box);
+  const acts = [{ label: "Enregistrer", class: "primary", run: async () => { const d = fd(f); try { const body = { name: d.name, kind: d.kind, description: d.description || "", active: !!d.active, priority: +d.priority || 0, availability: av }; await api(n ? "POST" : "PATCH", n ? "/api/admin/resources" : "/api/admin/resources/" + r.id, body); toast("Enregistré."); shell(); } catch (e) { toast(e.message, true); return false; } } }];
   if (!n) acts.push({ label: "Supprimer", class: "danger", run: async () => { if (!confirm("Supprimer cet agenda ?")) return false; try { await api("DELETE", "/api/admin/resources/" + r.id); shell(); } catch (e) { toast(e.message, true); return false; } } });
   modal(n ? "Nouvel agenda" : r.name, f, acts);
 }

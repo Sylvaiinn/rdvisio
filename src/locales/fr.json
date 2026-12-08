@@ -329,5 +329,19 @@
   "sms.test_failed": "Échec de l'envoi : {error}",
   "sms.queue": "File d'envoi (sans numéro ni texte)",
   "sms.queue_empty": "Aucun envoi récent.",
-  "sms.http": "HTTP {code}"
+  "sms.http": "HTTP {code}",
+  "err.provider_disabled": "Le choix du prestataire n'est pas proposé pour ce service.",
+  "err.provider_invalid": "Ce prestataire n'est pas disponible pour ce service.",
+  "mail.detail.provider": "Prestataire",
+  "wlm.provider": "Prestataire : {name}",
+  "provider.title": "Choisissez votre prestataire",
+  "provider.any": "Sans préférence",
+  "provider.any_hint": "Le premier créneau libre vous est attribué.",
+  "provider.label": "Prestataire",
+  "provider.only_slots": "Créneaux de {name}",
+  "wl.provider": "Vous serez prévenu uniquement pour les places de {name}.",
+  "wlp.provider": "Prestataire : {name}",
+  "manage.provider_none": "Aucun créneau disponible avec {provider} sur ces 14 jours. Nous ne changeons jamais de prestataire sans votre accord : consultez les jours suivants, ou annulez ce {appointment} puis prenez-en un nouveau avec un autre prestataire.",
+  "manage.provider_new": "Reprendre un {appointment}",
+  "am.tok.provider_name": "Nom du prestataire choisi par le client (vide si « sans préférence »)."
 }

@@ -170,7 +170,7 @@ function register(app, router) {
     }
     return Object.keys(out).length ? JSON.stringify(out) : null;
   }
-  const svcRow = (s) => ({ ...s, active: !!s.active, require_phone: !!s.require_phone, require_all_resources: !!s.require_all_resources, questions: JSON.parse(s.questions || "[]"), reminder_hours: P.parseReminders(s.reminder_hours), reminder_tpl: parseTpl(s.reminder_tpl), resource_ids: db.prepare("SELECT resource_id FROM service_resources WHERE service_id=?").all(s.id).map((r) => r.resource_id) });
+  const svcRow = (s) => ({ ...s, client_choice: !!s.client_choice, active: !!s.active, require_phone: !!s.require_phone, require_all_resources: !!s.require_all_resources, questions: JSON.parse(s.questions || "[]"), reminder_hours: P.parseReminders(s.reminder_hours), reminder_tpl: parseTpl(s.reminder_tpl), resource_ids: db.prepare("SELECT resource_id FROM service_resources WHERE service_id=?").all(s.id).map((r) => r.resource_id) });
   function svcData(b, cur = {}) {
     const o = {};
     const set = (k, v) => { o[k] = v; };
@@ -190,6 +190,9 @@ function register(app, router) {
     const cap = o.capacity ?? cur.capacity ?? 1, ms = o.max_seats ?? cur.max_seats ?? 1;
     if (ms > cap) throw new U.HttpError(400, "Places max par réservation : ne peut pas dépasser la capacité du créneau.");
     if (b.require_all_resources !== undefined) set("require_all_resources", b.require_all_resources ? 1 : 0);
+    if (b.client_choice !== undefined) set("client_choice", b.client_choice ? 1 : 0);
+    // le choix du prestataire n'a pas de sens quand toutes les ressources sont exigées en même temps
+    if ((o.client_choice ?? cur.client_choice) && (o.require_all_resources ?? cur.require_all_resources)) throw new U.HttpError(400, "Le choix du prestataire par le client est incompatible avec « Exiger toutes les ressources en même temps ». Décochez l'une des deux options.");
     if (b.min_notice_min !== undefined) set("min_notice_min", int(b.min_notice_min, 0, 43200, "Délai minimal"));
     if (b.max_days_ahead !== undefined) set("max_days_ahead", int(b.max_days_ahead, 1, 730, "Horizon"));
     if (b.step_min !== undefined) set("step_min", int(b.step_min, 0, 720, "Pas"));
@@ -266,13 +269,14 @@ function register(app, router) {
   });
 
   /* ---------- ressources, horaires, exceptions ---------- */
-  const resRow = (r) => ({ ...r, active: !!r.active, availability: db.prepare("SELECT weekday,start_min,end_min FROM availability WHERE resource_id=? ORDER BY weekday,start_min").all(r.id).map((a) => ({ weekday: a.weekday, start: toHm(a.start_min), end: toHm(a.end_min) })) });
+  const resRow = ({ photo, ...r }) => ({ ...r, active: !!r.active, has_photo: !!r.photo_hash, photo_url: app.provider.photoUrl(r), availability: db.prepare("SELECT weekday,start_min,end_min FROM availability WHERE resource_id=? ORDER BY weekday,start_min").all(r.id).map((a) => ({ weekday: a.weekday, start: toHm(a.start_min), end: toHm(a.end_min) })) });
   router.get("/api/admin/resources", (c) => { A(c, "config:read"); c.json(200, { items: db.prepare("SELECT * FROM resources ORDER BY position,id").all().map(resRow) }); });
   const resData = (b, creating) => {
     const o = {};
     if (b.name !== undefined || creating) { const n = U.clean(b.name, 80); if (n.length < 1) throw new U.HttpError(400, "Nom requis."); o.name = n; }
     if (b.kind !== undefined) { if (!["person", "room", "equipment"].includes(b.kind)) throw new U.HttpError(400, "Type invalide."); o.kind = b.kind; }
     if (b.color !== undefined) { if (!/^#[0-9a-fA-F]{6}$/.test(b.color)) throw new U.HttpError(400, "Couleur invalide."); o.color = b.color; }
+    if (b.description !== undefined) { if (typeof b.description !== "string" || U.clean(b.description, 10000).length > 280) throw new U.HttpError(400, "Description : 280 caractères au plus."); o.description = U.clean(b.description, 280); }
     if (b.active !== undefined) o.active = b.active ? 1 : 0;
     if (b.position !== undefined) o.position = int(b.position, 0, 10000, "Position");
     if (b.priority !== undefined) o.priority = int(b.priority, 0, 10000, "Priorité");
@@ -291,7 +295,7 @@ function register(app, router) {
   };
   router.post("/api/admin/resources", (c) => {
     const ctx = A(c, "config:write"); const d = resData(c.body || {}, true);
-    const r = db.prepare("INSERT INTO resources(name,kind,color,active,position,priority) VALUES(?,?,?,?,?,?)").run(d.name, d.kind || "person", d.color || "#5b4cf5", d.active ?? 1, d.position ?? num(db.prepare("SELECT COALESCE(MAX(position),0)+1 p FROM resources").get().p), d.priority ?? 0);
+    const r = db.prepare("INSERT INTO resources(name,kind,color,active,position,priority,description) VALUES(?,?,?,?,?,?,?)").run(d.name, d.kind || "person", d.color || "#5b4cf5", d.active ?? 1, d.position ?? num(db.prepare("SELECT COALESCE(MAX(position),0)+1 p FROM resources").get().p), d.priority ?? 0, d.description || "");
     const id = num(r.lastInsertRowid);
     if (c.body.availability) setAvail(id, c.body.availability);
     audit.log(ctx, "resource.created", { type: "resource", id }, { name: d.name });

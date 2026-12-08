@@ -15,8 +15,9 @@ function render() {
   const body = [h("div", { style: "display:flex;justify-content:flex-end" }, I18N.picker(relang)),
     h("h2", {}, t("wlp.title", { service: D.service ? D.service.name : "" })),
     h("p", {}, t("wlp.day", { date: e.date }) + (e.seats > 1 ? " · " + t("book.seats_n", { n: e.seats }) : "")),
+    e.provider ? h("p", {}, t("wlp.provider", { name: e.provider.name })) : null,
     h("p", {}, h("span", { class: "badge" }, statusLabel(e.status)))];
-  if (e.status === "offered" && e.expires_at && e.expires_at > Date.now() && D.service) body.push(h("p", {}, t("wlp.held_until", { when: fmtFull(e.expires_at) })), h("a", { class: "btn primary", href: `/book/${D.service.slug}?date=${e.date}&offer=${encodeURIComponent(wtoken)}` }, t("wlp.book_now")));
+  if (e.status === "offered" && e.expires_at && e.expires_at > Date.now() && D.service) body.push(h("p", {}, t("wlp.held_until", { when: fmtFull(e.expires_at) })), h("a", { class: "btn primary", href: `/book/${D.service.slug}?date=${e.date}&offer=${encodeURIComponent(wtoken)}${e.resource_id ? "&resource=" + e.resource_id : ""}` }, t("wlp.book_now")));
   if (active) body.push(h("div", { style: "margin-top:16px" }, h("button", { class: "danger", on: { click: leave } }, t("wlp.leave"))));
   else body.push(h("p", { class: "muted" }, t("wlp.no_more")));
   mount(root, h("main", { class: "card" }, body));

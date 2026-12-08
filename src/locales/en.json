@@ -329,5 +329,19 @@
   "sms.test_failed": "Sending failed: {error}",
   "sms.queue": "Send queue (no number, no text)",
   "sms.queue_empty": "No recent sends.",
-  "sms.http": "HTTP {code}"
+  "sms.http": "HTTP {code}",
+  "err.provider_disabled": "Choosing a provider is not offered for this service.",
+  "err.provider_invalid": "This provider is not available for this service.",
+  "mail.detail.provider": "Provider",
+  "wlm.provider": "Provider: {name}",
+  "provider.title": "Choose your provider",
+  "provider.any": "No preference",
+  "provider.any_hint": "You get the first free time slot.",
+  "provider.label": "Provider",
+  "provider.only_slots": "Time slots for {name}",
+  "wl.provider": "You will only be notified about openings for {name}.",
+  "wlp.provider": "Provider: {name}",
+  "manage.provider_none": "No time slot available with {provider} over the next 14 days. We never change provider without your consent: check the following days, or cancel this {appointment} and book a new one with another provider.",
+  "manage.provider_new": "Book a new {appointment}",
+  "am.tok.provider_name": "Name of the provider chosen by the client (empty when « no preference »)."
 }

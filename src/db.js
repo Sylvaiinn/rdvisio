@@ -161,6 +161,15 @@ CREATE TABLE sms_queue(
 CREATE INDEX sms_queue_state ON sms_queue(status, next_at);
 CREATE INDEX sms_queue_ref ON sms_queue(ref);
 `,
+`
+ALTER TABLE services ADD COLUMN client_choice INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE resources ADD COLUMN description TEXT NOT NULL DEFAULT '';
+ALTER TABLE resources ADD COLUMN photo BLOB;
+ALTER TABLE resources ADD COLUMN photo_mime TEXT;
+ALTER TABLE resources ADD COLUMN photo_hash TEXT;
+ALTER TABLE bookings ADD COLUMN resource_chosen INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE waitlist ADD COLUMN resource_id INTEGER REFERENCES resources(id) ON DELETE SET NULL;
+`,
 ];
 
 function open(file) {

@@ -17,6 +17,7 @@ function register(app, router) {
     questions: JSON.parse(s.questions || "[]"), color: s.color, max_days_ahead: s.max_days_ahead,
     cancel_limit_hours: P.cancelLimitHours(s, settings), notice_hours: Math.ceil(P.noticeMin(s) / 60),
     payment: app.payment.payable(s) ? { deposit_cents: s.deposit_cents || 0 } : null, // le lien lui-même n'est montré qu'après la réservation
+    ...(s.client_choice && !s.require_all_resources ? { client_choice: true, providers: app.provider.providers(s) } : {}),
   });
   const serviceBySlug = (slug) => {
     const s = db.prepare("SELECT * FROM services WHERE slug=? AND active=1").get(slug);
@@ -71,7 +72,9 @@ function register(app, router) {
     const seats = Math.max(1, Math.floor(+c.query.seats) || 1);
     let holdId;
     if (c.query.offer) { try { holdId = app.waitlist.holdFor(c.query.offer).id; } catch { /* offre invalide ou expirée : créneaux publics seulement */ } }
-    const r = slots.getAllSlots(s, from, +c.query.days || 14, { seats, ignoreHold: holdId });
+    // choix du prestataire : créneaux de cet agenda seulement (400 si l'option est désactivée ou l'agenda n'est pas proposé)
+    const only = slots.hasChoice(c.query.resource) ? slots.provider(s, c.query.resource) : undefined;
+    const r = slots.getAllSlots(s, from, +c.query.days || 14, { seats, ignoreHold: holdId, onlyResource: only });
     const out = { tz: settings.get("tz"), slots: r.free.map((x) => ({ start: x.start, end: x.end, spots: s.capacity > 1 ? x.spots : undefined })) };
     // créneaux complets (hors fermetures) : permet de proposer la liste d'attente jour par jour
     if (settings.get("waitlist_enabled")) out.full = r.full;
@@ -90,8 +93,14 @@ function register(app, router) {
     const s = serviceBySlug(String(b.slug || ""));
     if (!limiter.hit("book:svc:" + s.id, 100, 3600000)) throw new U.HttpError(429, "err.service_busy");
     let holdId;
-    if (b.offer) holdId = app.waitlist.holdFor(String(b.offer)).id; // 410 si l'offre a expiré
-    const r = bookings.create({ actorType: "public", ip: c.ip, label: String(b.email || "").toLowerCase() }, { service: s, start: b.start, name: b.name, email: b.email, phone: b.phone, notes: b.notes, answers: b.answers, seats: b.seats, lang: I.normalize(b.lang) || c.lang, clientTz: b.client_tz, smsConsent: b.sms_consent === true }, { source: "public", holdId });
+    let provider = slots.hasChoice(b.resource) ? b.resource : undefined;
+    if (b.offer) {
+      const hold = app.waitlist.holdFor(String(b.offer)); // 410 si l'offre a expiré
+      holdId = hold.id;
+      // offre d'un inscrit qui avait choisi un prestataire : la place est réservée sur cet agenda (si toujours proposé)
+      if (provider === undefined && hold.resource_id != null) { try { slots.provider(s, hold.resource_id); provider = hold.resource_id; } catch { /* plus proposé : réservation sans préférence */ } }
+    }
+    const r = bookings.create({ actorType: "public", ip: c.ip, label: String(b.email || "").toLowerCase() }, { service: s, start: b.start, name: b.name, email: b.email, phone: b.phone, notes: b.notes, answers: b.answers, seats: b.seats, provider, lang: I.normalize(b.lang) || c.lang, clientTz: b.client_tz, smsConsent: b.sms_consent === true }, { source: "public", holdId });
     c.json(201, { ref: r.booking.ref, token: r.token, manage_url: `${cfg.publicUrl}/booking/${r.token}`, booking: pubBooking(r.booking), message: app.L.text("confirm_text", r.booking.lang) });
   });
 
@@ -99,7 +108,7 @@ function register(app, router) {
     const sv = db.prepare("SELECT * FROM services WHERE id=?").get(v.service.id);
     const lim = P.cancelLimitHours(sv, settings);
     return {
-      ref: v.ref, lang: v.lang, client_tz: v.client_tz, status: v.status, start: v.start, end: v.end, seats: v.seats, total_cents: v.total_cents, name: v.name, email: v.email, phone: v.phone, visio_url: v.status === "pending_payment" ? "" : v.visio_url, service: v.service, paid_at: v.paid_at, payment: app.payment.clientView(v, sv),
+      ref: v.ref, lang: v.lang, client_tz: v.client_tz, status: v.status, start: v.start, end: v.end, seats: v.seats, total_cents: v.total_cents, name: v.name, email: v.email, phone: v.phone, visio_url: v.status === "pending_payment" ? "" : v.visio_url, provider: v.provider_name ? { name: v.provider_name } : undefined, service: v.service, paid_at: v.paid_at, payment: app.payment.clientView(v, sv),
       can_modify: (v.status === "confirmed" || v.status === "pending_payment") && v.start > Date.now() && (!lim || v.start - Date.now() >= lim * 3600000), cancel_limit_hours: lim,
     };
   }
@@ -114,7 +123,10 @@ function register(app, router) {
     const raw = byToken(c);
     const s = db.prepare("SELECT * FROM services WHERE id=?").get(raw.service_id);
     const from = c.query.from || U.dateStr(U.localParts(Date.now(), settings.get("tz")));
-    c.json(200, { tz: settings.get("tz"), slots: slots.getSlots(s, from, +c.query.days || 14, { ignoreBooking: raw.id, seats: raw.seats || 1 }).map((x) => ({ start: x.start, end: x.end })) });
+    // réservation faite avec un prestataire choisi : on reste sur cet agenda (jamais de changement silencieux)
+    const pinned = bookings.pinnedResource(raw, s);
+    const prov = pinned ? (db.prepare("SELECT name FROM resources WHERE id=?").get(pinned) || {}).name : null;
+    c.json(200, { tz: settings.get("tz"), ...(prov ? { provider: { name: prov } } : {}), slots: slots.getSlots(s, from, +c.query.days || 14, { ignoreBooking: raw.id, seats: raw.seats || 1, onlyResource: pinned }).map((x) => ({ start: x.start, end: x.end })) });
   });
   router.post("/api/public/bookings/:token/cancel", (c) => {
     const raw = byToken(c);
@@ -148,7 +160,7 @@ function register(app, router) {
     if (!settings.get("waitlist_enabled")) throw new U.HttpError(403, "err.waitlist_disabled");
     if (!limiter.hit("wl:ip:" + c.ip, 10, 3600000)) throw new U.HttpError(429, "err.too_many_requests_short");
     const s = serviceBySlug(String(b.slug || ""));
-    const r = app.waitlist.join({ actorType: "public", ip: c.ip, label: String(b.email || "").toLowerCase() }, s, { date: b.date, name: b.name, email: b.email, seats: b.seats, lang: I.normalize(b.lang) || c.lang });
+    const r = app.waitlist.join({ actorType: "public", ip: c.ip, label: String(b.email || "").toLowerCase() }, s, { date: b.date, name: b.name, email: b.email, seats: b.seats, provider: b.resource, lang: I.normalize(b.lang) || c.lang });
     c.json(r.created ? 201 : 200, { ok: true });
   });
   // lien personnel (désinscription / offre) reçu dans chaque courriel de liste d'attente
@@ -158,7 +170,8 @@ function register(app, router) {
     const w = app.waitlist.byToken(c.params.token);
     if (!w) throw new U.HttpError(404, "err.link_unknown");
     const sv = db.prepare("SELECT slug,name FROM services WHERE id=?").get(w.service_id);
-    c.json(200, { entry: { status: w.status, date: w.date, expires_at: w.expires_at, seats: w.seats || 1 }, service: sv, tz: settings.get("tz"), name: brandName() });
+    const pn = w.resource_id != null ? (db.prepare("SELECT name FROM resources WHERE id=?").get(w.resource_id) || {}).name : null;
+    c.json(200, { entry: { status: w.status, date: w.date, expires_at: w.expires_at, seats: w.seats || 1, resource_id: pn ? w.resource_id : undefined, ...(pn ? { provider: { name: pn } } : {}) }, service: sv, tz: settings.get("tz"), name: brandName() });
   });
   router.post("/api/public/waitlist/:token/unsubscribe", (c) => {
     if (!limiter.hit("wl:tok:" + c.ip, 60, 600000)) throw new U.HttpError(429, "err.too_many_requests");

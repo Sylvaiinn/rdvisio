@@ -76,7 +76,7 @@ function make(app) {
     if (!U.validEmail(email)) throw new U.HttpError(400, "Adresse e-mail invalide.");
     const now = Date.now();
     const bookings = db.prepare("SELECT * FROM bookings WHERE email=? COLLATE NOCASE ORDER BY start_ts").all(email);
-    const waitlist = db.prepare("SELECT w.*, s.name service_name FROM waitlist w LEFT JOIN services s ON s.id=w.service_id WHERE w.email=? COLLATE NOCASE ORDER BY w.id").all(email);
+    const waitlist = db.prepare("SELECT w.*, s.name service_name, (SELECT name FROM resources WHERE id=w.resource_id) provider_name FROM waitlist w LEFT JOIN services s ON s.id=w.service_id WHERE w.email=? COLLATE NOCASE ORDER BY w.id").all(email);
     const refs = bookings.map((b) => b.ref);
     const mails = db.prepare("SELECT * FROM outbox ORDER BY id").all().filter((m) => lc(m.to_addr) === email || m.body.toLowerCase().includes(email) || m.subject.toLowerCase().includes(email) || refs.some((r) => m.body.includes("Référence : " + r)));
     const upcoming = bookings.filter((b) => (b.status === "confirmed" || b.status === "pending_payment") && b.end_ts > now);
@@ -91,7 +91,7 @@ function make(app) {
     return {
       schema: "rdv.rgpd-export/1", exported_at: Date.now(), email: p.email,
       bookings: p.bookings.map((b) => ({ ...app.bookings.view(b), ip: b.ip, token_hash_present: true, updated_at: b.updated_at, cancelled_at: b.cancelled_at })),
-      waitlist: p.waitlist.map((w) => ({ id: w.id, service: w.service_name, date: w.date, name: w.name, email: w.email, created_at: w.created_at, notified_at: w.notified_at })),
+      waitlist: p.waitlist.map((w) => ({ id: w.id, service: w.service_name, provider: w.provider_name || null, date: w.date, name: w.name, email: w.email, created_at: w.created_at, notified_at: w.notified_at })),
       emails: p.mails.map((m) => ({ id: m.id, to: m.to_addr, subject: m.subject, body: m.body, kind: m.kind, status: m.status, created_at: m.created_at, sent_at: m.sent_at })),
       audit_entries: auditRows,
     };
