@@ -2,7 +2,7 @@
 
 Public : propriétaire et administrateur.
 
-Le modèle de menace complet est dans `SECURITY.md` à la racine du dépôt. Les points connus, documentés et non corrigés sont dans [docs/securite.md](../securite.md). Lisez-les avant d'exposer l'instance.
+Le modèle de menace complet est dans `SECURITY.md` à la racine du dépôt. Les points connus, documentés et non corrigés sont dans [docs/securite.md](https://github.com/Sylvaiinn/rdvisio/blob/main/docs/securite.md). Lisez-les avant d'exposer l'instance.
 
 ## Les gestes essentiels
 

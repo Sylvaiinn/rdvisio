@@ -2,7 +2,7 @@
 
 Audience: owner and administrator.
 
-The full threat model is in `SECURITY.md` at the repository root. Known, documented and unfixed points are in [docs/securite.md](../../securite.md) (in French). Read them before exposing the instance.
+The full threat model is in `SECURITY.md` at the repository root. Known, documented and unfixed points are in [docs/securite.md](https://github.com/Sylvaiinn/rdvisio/blob/main/docs/securite.md) (in French). Read them before exposing the instance.
 
 ## Essential steps
 
