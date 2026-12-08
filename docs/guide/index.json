@@ -1,0 +1,97 @@
+[
+  {
+    "file": "01-demarrage.md",
+    "title_fr": "Démarrer en 5 minutes",
+    "title_en": "Get started in 5 minutes"
+  },
+  {
+    "file": "02-premier-service-horaires.md",
+    "title_fr": "Premier service et horaires",
+    "title_en": "First service and opening hours"
+  },
+  {
+    "file": "03-agendas-prestataires.md",
+    "title_fr": "Agendas et prestataires",
+    "title_en": "Agendas and providers"
+  },
+  {
+    "file": "04-places-multiples-liste-attente.md",
+    "title_fr": "Places multiples et liste d'attente",
+    "title_en": "Multiple seats and waiting list"
+  },
+  {
+    "file": "05-ressources-combinees.md",
+    "title_fr": "Ressources combinées",
+    "title_en": "Combined resources"
+  },
+  {
+    "file": "06-reservation-client.md",
+    "title_fr": "Réserver, gérer et annuler (côté client)",
+    "title_en": "Book, manage and cancel (client side)"
+  },
+  {
+    "file": "07-courriels-rappels.md",
+    "title_fr": "Courriels et rappels",
+    "title_en": "Emails and reminders"
+  },
+  {
+    "file": "08-sms-webhook.md",
+    "title_fr": "Messages courts (SMS) par webhook",
+    "title_en": "Short messages (SMS) by webhook"
+  },
+  {
+    "file": "09-paiement-par-lien.md",
+    "title_fr": "Paiement par lien externe",
+    "title_en": "Payment by link"
+  },
+  {
+    "file": "10-calendriers-externes.md",
+    "title_fr": "Calendriers externes (iCal)",
+    "title_en": "External calendars (iCal)"
+  },
+  {
+    "file": "11-connexion.md",
+    "title_fr": "Connexion : locale, TOTP, OpenID Connect, Google",
+    "title_en": "Sign-in: local, TOTP, OpenID Connect, Google"
+  },
+  {
+    "file": "12-roles-jetons-api.md",
+    "title_fr": "Rôles et jetons d'API",
+    "title_en": "Roles and API tokens"
+  },
+  {
+    "file": "13-mcp-integrations.md",
+    "title_fr": "MCP et intégrations (webhooks, SIEM)",
+    "title_en": "MCP and integrations (webhooks, SIEM)"
+  },
+  {
+    "file": "14-personnalisation.md",
+    "title_fr": "Personnaliser l'apparence",
+    "title_en": "Customise the look"
+  },
+  {
+    "file": "15-sauvegarde-restauration.md",
+    "title_fr": "Sauvegarde chiffrée et restauration",
+    "title_en": "Encrypted backup and restore"
+  },
+  {
+    "file": "16-mise-a-jour.md",
+    "title_fr": "Mettre à jour",
+    "title_en": "Update"
+  },
+  {
+    "file": "17-securite.md",
+    "title_fr": "Sécurité",
+    "title_en": "Security"
+  },
+  {
+    "file": "18-depannage.md",
+    "title_fr": "Dépannage (FAQ)",
+    "title_en": "Troubleshooting (FAQ)"
+  },
+  {
+    "file": "19-variables-environnement.md",
+    "title_fr": "Variables d'environnement",
+    "title_en": "Environment variables"
+  }
+]
