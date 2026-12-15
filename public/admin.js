@@ -1056,7 +1056,27 @@ async function aboutPage(el) {
     : u.error && !u.latest ? h("span", { class: "badge cancelled" }, "Vérification impossible")
     : u.available ? h("span", { class: "badge pending" }, "Mise à jour disponible") : u.up_to_date ? h("span", { class: "badge done" }, "À jour") : h("span", { class: "badge" }, "Pas encore vérifié");
   const st = u.updater;
-  const busy = st && ["requested", "running"].includes(st.state);
+  // L'état écrit par le service de l'hôte (status.json) n'est jamais remis à « idle » après une mise à jour :
+  // sans ce filtrage par âge, « Mise à jour terminée » (ou un échec) resterait affiché indéfiniment.
+  const UPD_BUSY_STALE_MS = 30 * 60 * 1000;   // au-delà, « en cours »/« demande déposée » est considéré planté (même seuil que l'hôte)
+  const UPD_DONE_VISIBLE_MS = 24 * 3600 * 1000; // durée d'affichage d'un résultat terminé/échoué avant qu'il s'efface tout seul
+  const UPD_NOTICE_KEY = "rdv-upd-notice-dismiss";
+  const age = st && st.updated_at ? Date.now() - st.updated_at : Infinity;
+  const stStuck = st && ["requested", "running"].includes(st.state) && age > UPD_BUSY_STALE_MS;
+  const busy = st && ["requested", "running"].includes(st.state) && !stStuck;
+  let updNotice = null;
+  if (st && st.state && st.state !== "idle") {
+    const label = [UPD_STATES[st.state] || st.state, st.version ? ` (${st.version})` : "", st.message ? " — " + st.message : ""].join("");
+    if (stStuck) {
+      updNotice = notice("La mise à jour semble bloquée (dernier signal il y a plus de 30 min) : vérifiez le service rdvisio-updater sur l'hôte.", "warn");
+    } else if (busy) {
+      updNotice = notice(label, "ok");
+    } else if (age < UPD_DONE_VISIBLE_MS && String(st.updated_at) !== localStorage.getItem(UPD_NOTICE_KEY)) {
+      updNotice = h("div", { class: "notice " + (st.state === "failed" ? "err" : "ok"), role: st.state === "failed" ? "alert" : "status", style: "display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap" },
+        h("span", {}, label),
+        h("button", { class: "link", on: { click: () => { localStorage.setItem(UPD_NOTICE_KEY, String(st.updated_at)); reload(); } } }, "Masquer"));
+    }
+  }
   const confirmUpdate = () => modal("Mettre à jour vers la " + u.latest,
     h("div", {}, h("p", {}, `Une sauvegarde de la base est effectuée, puis l'application passe de la ${u.current} à la ${u.latest}. Le service redémarre : il sera indisponible quelques instants et vous serez peut-être déconnecté.`),
       h("p", { class: "muted small" }, "Si la nouvelle version ne démarre pas correctement, l'ancienne est rétablie automatiquement.")),
@@ -1070,11 +1090,15 @@ async function aboutPage(el) {
       h("p", { class: "muted small" }, "Lorsque la vérification est activée, l'application interroge l'API publique de GitHub (releases/latest) au plus une fois toutes les 12 h. Rien sur votre instance n'est envoyé. Désactivée par défaut."),
       h("div", { class: "row fit", style: "align-items:center;gap:12px" }, h("span", {}, "Vérification des nouvelles versions : ", h("strong", {}, u.enabled ? "activée" : "désactivée")),
         h("button", { on: { click: () => run(async () => { await api("PUT", "/api/admin/settings", { update_check: !u.enabled }); SETTINGS.update_check = !u.enabled; reload(); }) } }, u.enabled ? "Désactiver" : "Activer la vérification"),
-        u.enabled ? h("button", { on: { click: () => run(async () => { await api("POST", "/api/admin/update/check", {}); toast("Vérification effectuée."); reload(); }) } }, "Vérifier maintenant") : null,
+        u.enabled ? h("button", { on: { click: () => run(async () => {
+          const r = await api("POST", "/api/admin/update/check", {});
+          toast(r.error && !r.latest ? "Vérification impossible : " + r.error : r.available ? `Nouvelle version disponible : ${r.latest}.` : "Vous utilisez déjà la dernière version.", !!(r.error && !r.latest));
+          reload();
+        }) } }, "Vérifier maintenant") : null,
         u.can_update && ME.role === "owner" ? h("button", { class: "primary", on: { click: confirmUpdate } }, "Mettre à jour vers la " + u.latest) : null),
       u.available && u.updater_mounted && ME.role !== "owner" ? h("p", { class: "muted small" }, "Seul le propriétaire peut lancer la mise à jour.") : null,
       u.available && !u.updater_mounted ? h("p", { class: "muted small" }, "Mise à jour par bouton non configurée sur cette installation : voir la procédure dans la documentation.") : null,
-      st && st.state && st.state !== "idle" ? notice([UPD_STATES[st.state] || st.state, st.version ? " (" + st.version + ")" : "", st.message ? " — " + st.message : ""].join(""), st.state === "failed" ? "err" : "ok") : null),
+      updNotice),
     u.latest && u.notes ? h("div", { class: "card" }, h("h2", {}, "Notes de la version " + u.latest), h("pre", { style: "white-space:pre-wrap;word-break:break-word;font-family:inherit" }, u.notes), u.url ? h("p", { class: "small" }, h("a", { href: u.url, target: "_blank", rel: "noopener noreferrer" }, "Voir sur GitHub")) : null) : null);
   if (busy) { // suivi de l'avancement ; le serveur redémarre en cours de route, on réessaie jusqu'au retour
     const poll = () => setTimeout(() => { if (location.hash.slice(1).split("?")[0] !== "about") return; aboutPage(el).catch(poll); }, 3000);

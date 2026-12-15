@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.9.2]
+
+Mises à jour : messages toujours justes.
+
+- La page « À propos » affichait en permanence « Mise à jour terminée » (ou un échec), même des jours après, car l'état écrit par le service de l'hôte n'est jamais remis à zéro : le bandeau s'efface désormais tout seul au bout de 24 h, peut être masqué manuellement, et un état « en cours » vieux de plus de 30 minutes est signalé comme probablement bloqué plutôt que laissé indéfiniment affiché.
+- « Vérifier maintenant » donne un retour explicite (déjà à jour, nouvelle version disponible, ou motif d'échec) au lieu d'un message générique sans rapport avec le résultat.
+
 ## [1.9.1]
 
 Identité visuelle par défaut et corrections de cohérence.
